@@ -1,0 +1,33 @@
+name: Update firewall4-extended
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit SHA from firewall4-extended"
+        required: false
+        default: "main"
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update firewall4-extended Makefile
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/update-firewall4-extended.sh "${{ inputs.ref || 'main' }}"
+
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/bump-firewall4-extended
+          delete-branch: true
+          title: "chore(firewall4-extended): update upstream commit"
+          commit-message: "chore(firewall4-extended): update upstream commit"
+          body: "Automated update of `packages/firewall4-extended/Makefile`."
