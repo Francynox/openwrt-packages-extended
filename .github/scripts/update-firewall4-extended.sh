@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MAKEFILE="$REPO_ROOT/packages/firewall4-extended/Makefile"
 GITHUB_REPO="Francynox/firewall4-extended"
-SDK_IMAGE="openwrt/sdk:x86_64-25.12.5"
+SDK_IMAGE="openwrt/sdk:x86_64-25.12.6"
 REF="${1:-main}"
 
 AUTH_HEADER=()
