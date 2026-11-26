@@ -10,6 +10,7 @@ on:
   pull_request:
     branches: [main]
     paths: *shared_paths
+  workflow_dispatch:
 
 jobs:
   build:
@@ -31,7 +32,6 @@ jobs:
         run: |
           mkdir -p public/packages/${{ matrix.arch }}
           cp -r bin/packages/*/action/* public/packages/${{ matrix.arch }}/
-          cp openwrt-packages-extended.pub public/
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
@@ -41,9 +41,13 @@ jobs:
 
   deploy:
     needs: build
-    if: github.event_name == 'push' && github.ref_name == 'main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: "pages"
+      cancel-in-progress: false
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -61,7 +65,9 @@ jobs:
           merge-multiple: true
 
       - name: Generate Directory Index
-        run: python3 .github/scripts/generate-index.py
+        run: |
+          cp openwrt-packages-extended.pub public/
+          python3 .github/scripts/generate-index.py
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v5

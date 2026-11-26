@@ -2,6 +2,7 @@ import html
 import math
 import os
 from pathlib import Path
+import sys
 import urllib.parse
 
 SCRIPT_DIR = Path(__file__).parent
@@ -18,8 +19,8 @@ def format_size(size_bytes):
 def main():
     public_dir = Path('public')
     if not public_dir.exists():
-        print("Error: public directory not found.")
-        return
+        print("Error: public directory not found.", file=sys.stderr)
+        sys.exit(1)
 
     repo = os.environ.get('GITHUB_REPOSITORY', 'openwrt-packages-extended')
     repo_name = repo.split('/')[-1] if '/' in repo else repo
