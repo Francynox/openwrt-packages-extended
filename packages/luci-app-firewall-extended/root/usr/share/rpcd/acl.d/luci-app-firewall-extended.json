@@ -1,0 +1,14 @@
+{
+	"luci-app-firewall-extended": {
+		"description": "Grant access to extended firewall configuration",
+		"read": {
+			"ubus": {
+				"luci": [ "getConntrackHelpers" ]
+			},
+			"uci": [ "firewall" ]
+		},
+		"write": {
+			"uci": [ "firewall" ]
+		}
+	}
+}

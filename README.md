@@ -32,9 +32,15 @@ apk update
 
 | Package | Description |
 | ------- | ----------- |
+| `luci-app-firewall-extended` | Extended LuCI Firewall UI for `firewall4-extended` (replaces `luci-app-firewall`) |
 | `luci-app-firewall-hybrid` | Advanced Hybrid Firewall Status and Rules View for LuCI |
 
 ### Package Details
+
+#### `luci-app-firewall-extended`
+- **Description:** Full `fw4`-only LuCI firewall interface supporting Zone Groups, multi-zone rules and forwardings, dual-zone NAT, tri-state NAT Reflection, granular DNAT filter rules, capsule UI, and structured filtering (`PROVIDES: luci-app-firewall`).
+- **Dependencies:** `luci-base`, `firewall4`
+- **Install / Replace:** `apk del luci-app-firewall && apk add luci-app-firewall-extended`
 
 #### `luci-app-firewall-hybrid`
 - **Description:** LuCI interface for managing OpenWrt firewall hybrid views (Port Forwards, Traffic Rules, SNATs, IP Sets).
