@@ -1,0 +1,26 @@
+{
+  "packages": {
+    "luci-app-firewall-extended": {
+      "repo": "openwrt/luci",
+      "branch": "master",
+      "path": "applications/luci-app-firewall",
+      "exclude_paths": [
+        "applications/luci-app-firewall/po"
+      ],
+      "commit": "95c01655aabb83342093ea179bab4e6a94a71f5d",
+      "date": "2026-12-11",
+      "notes": "Synced through luci-app-firewall: limit MAC ranges to firewall4 (with OpenWrt 25.12 fallbacks for macrange, Hosts.getIPHints, and network.fetchNetworkDevices)."
+    },
+    "luci-app-firewall-hybrid": {
+      "repo": "openwrt/luci",
+      "branch": "master",
+      "path": "applications/luci-app-firewall",
+      "exclude_paths": [
+        "applications/luci-app-firewall/po"
+      ],
+      "commit": "95c01655aabb83342093ea179bab4e6a94a71f5d",
+      "date": "2026-12-11",
+      "notes": "Synced through luci-app-firewall: limit MAC ranges to firewall4 (with OpenWrt 25.12 fallbacks for fwtool hosts format, macrange, and network.fetchNetworkDevices)."
+    }
+  }
+}
