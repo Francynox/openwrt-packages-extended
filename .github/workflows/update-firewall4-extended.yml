@@ -21,7 +21,7 @@ jobs:
       - name: Update firewall4-extended Makefile
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: .github/scripts/update-firewall4-extended.sh "${{ inputs.ref || 'main' }}"
+        run: python3 .github/scripts/update-firewall4-extended.py "${{ inputs.ref || 'main' }}"
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
