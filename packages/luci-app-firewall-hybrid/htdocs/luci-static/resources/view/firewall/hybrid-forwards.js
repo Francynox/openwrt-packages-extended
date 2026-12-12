@@ -2,6 +2,7 @@
 'require view';
 'require ui';
 'require rpc';
+'require network';
 'require uci';
 'require form';
 'require tools.firewall as fwtool';
@@ -58,7 +59,7 @@ function rule_src_txt(s, hosts) {
 	});
 
 	(fwtool.map_invert(uci.get('firewall', s, 'src_mac'), 'toUpperCase') || []).forEach(mac => {
-		addrItems.push(hybridtool.renderCapsule('MAC', mac.ival, mac.inv, hosts[mac.val]?.name));
+		addrItems.push(hybridtool.renderCapsule('MAC', mac.ival, mac.inv, hosts.getHostnameByMACAddr(mac.val)));
 	});
 
 	(fwtool.map_invert(uci.get('firewall', s, 'src_port')) || []).forEach(p => {
@@ -121,29 +122,17 @@ function validate_opt_family(m, section_id, opt) {
 }
 
 return view.extend({
-	callHostHints: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getHostHints',
-		expect: { '': {} }
-	}),
-
 	callConntrackHelpers: rpc.declare({
 		object: 'luci',
 		method: 'getConntrackHelpers',
 		expect: { result: [] }
 	}),
 
-	callNetworkDevices: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getNetworkDevices',
-		expect: { '': {} }
-	}),
-
 	load() {
 		return Promise.all([
-			this.callHostHints(),
+			network.getHostHints(),
 			this.callConntrackHelpers(),
-			this.callNetworkDevices(),
+			hybridtool.fetchNetworkDevices(),
 			uci.load('firewall')
 		]);
 	},
@@ -153,6 +142,7 @@ return view.extend({
 	},
 
 	renderForwards([hosts, ctHelpers, devs]) {
+		const fwHosts = hybridtool.toFwtoolHosts(hosts);
 		const m = new form.Map('firewall', null, null);
 
 		const searchInput = hybridtool.createSearchInput(_('Live Filter (e.g. "wan", "192.168.1")...'));
@@ -197,7 +187,7 @@ return view.extend({
 				if (String(val).includes('6')) return 'ipv6';
 			};
 			oFamily.validate = function (section_id, value) {
-				fwtool.updateHostHints(this.map, section_id, 'dest_ip', value, hosts);
+				fwtool.updateHostHints(this.map, section_id, 'dest_ip', value, fwHosts);
 				return validate_opt_family(this, section_id, 'family');
 			};
 
@@ -261,14 +251,13 @@ return view.extend({
 			o.modalonly = true;
 			o.rmempty = true;
 
-			fwtool.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'), _('Only match incoming traffic from these MACs.'), hosts);
+			fwtool.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'), _('Only match incoming traffic from these MACs.'), fwHosts);
 			o = s.getOption ? s.getOption('src_mac') : null;
 			if (o) {
 				o.rmempty = true;
-				o.datatype = 'list(neg(macaddr))';
 			}
 
-			fwtool.addIPOption(s, 'advanced', 'src_ip', _('Source IP address'), _('Only match incoming traffic from this IP or range.'), '', hosts);
+			fwtool.addIPOption(s, 'advanced', 'src_ip', _('Source IP address'), _('Only match incoming traffic from this IP or range.'), '', fwHosts);
 			o = s.getOption ? s.getOption('src_ip') : null;
 			if (o) {
 				o.rmempty = true;
@@ -302,7 +291,7 @@ return view.extend({
 			o.rmempty = true;
 			o.nocreate = true;
 
-			fwtool.addIPOption(s, 'general', 'dest_ip', _('Internal IP address'), _('Redirect matched incoming traffic to the specified internal host'), '', hosts);
+			fwtool.addIPOption(s, 'general', 'dest_ip', _('Internal IP address'), _('Redirect matched incoming traffic to the specified internal host'), '', fwHosts);
 			o = s.getOption ? s.getOption('dest_ip') : null;
 			if (o) {
 				o.rmempty = true;

@@ -2,6 +2,7 @@
 'require view';
 'require ui';
 'require rpc';
+'require network';
 'require uci';
 'require form';
 'require tools.firewall as fwtool';
@@ -72,7 +73,7 @@ function rule_src_txt(s, hosts) {
 	});
 
 	(fwtool.map_invert(uci.get('firewall', s, 'src_mac'), 'toUpperCase') || []).forEach(mac => {
-		addrItems.push(hybridtool.renderCapsule('MAC', mac.ival, mac.inv, hosts[mac.val]?.name));
+		addrItems.push(hybridtool.renderCapsule('MAC', mac.ival, mac.inv, hosts.getHostnameByMACAddr(mac.val)));
 	});
 
 	(fwtool.map_invert(uci.get('firewall', s, 'src_port')) || []).forEach(p => {
@@ -151,12 +152,6 @@ function rule_target_txt(sid, ctHelpers) {
 
 
 return view.extend({
-	callHostHints: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getHostHints',
-		expect: { '': {} }
-	}),
-
 	callConntrackHelpers: rpc.declare({
 		object: 'luci',
 		method: 'getConntrackHelpers',
@@ -165,7 +160,7 @@ return view.extend({
 
 	load() {
 		return Promise.all([
-			this.callHostHints(),
+			network.getHostHints(),
 			this.callConntrackHelpers(),
 			uci.load('firewall')
 		]);
@@ -176,6 +171,7 @@ return view.extend({
 	},
 
 	renderRules([hosts, ctHelpers]) {
+		const fwHosts = hybridtool.toFwtoolHosts(hosts);
 		const m = new form.Map('firewall', null, null);
 
 		const searchInput = hybridtool.createSearchInput(_('Live Filter (e.g. "wan", "accept", "192.168.1")...'));
@@ -299,8 +295,8 @@ return view.extend({
 			o.value('ipv4', _('IPv4 only'));
 			o.value('ipv6', _('IPv6 only'));
 			o.validate = function (section_id, value) {
-				fwtool.updateHostHints(this.map, section_id, 'src_ip', value, hosts);
-				fwtool.updateHostHints(this.map, section_id, 'dest_ip', value, hosts);
+				fwtool.updateHostHints(this.map, section_id, 'src_ip', value, fwHosts);
+				fwtool.updateHostHints(this.map, section_id, 'dest_ip', value, fwHosts);
 				return true;
 			};
 
@@ -401,8 +397,12 @@ return view.extend({
 			o.modalonly = true;
 			o.rmempty = true;
 
-			fwtool.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'), null, hosts);
-			fwtool.addIPOption(s, 'general', 'src_ip', _('Source address'), null, '', hosts, true);
+			if (hybridtool.hasMacRangeSupport() && L.hasSystemFeature('firewall4'))
+				fwtool.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address (range)'),
+					_('Enter a MAC address or a range'), fwHosts);
+			else
+				fwtool.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'), null, fwHosts);
+			fwtool.addIPOption(s, 'general', 'src_ip', _('Source address'), null, '', fwHosts, true);
 
 			o = s.taboption('general', form.Value, 'src_port', _('Source port'));
 			o.modalonly = true;
@@ -417,7 +417,7 @@ return view.extend({
 			o.allowany = true;
 			o.allowlocal = true;
 
-			fwtool.addIPOption(s, 'general', 'dest_ip', _('Destination address'), null, '', hosts, true);
+			fwtool.addIPOption(s, 'general', 'dest_ip', _('Destination address'), null, '', fwHosts, true);
 
 			o = s.taboption('general', form.Value, 'dest_port', _('Destination port'));
 			o.modalonly = true;

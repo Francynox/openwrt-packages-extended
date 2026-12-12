@@ -2,8 +2,31 @@
 'require baseclass';
 'require uci';
 'require form';
+'require rpc';
+'require network';
+'require validation';
 'require firewall as fwmodel';
 'require tools.firewall as fwtool';
+
+const callNetworkDevices = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getNetworkDevices',
+	expect: { '': {} }
+});
+
+function fetchNetworkDevices() {
+	return (typeof network.fetchNetworkDevices === 'function')
+		? network.fetchNetworkDevices()
+		: callNetworkDevices();
+}
+
+function toFwtoolHosts(hosts) {
+	return (hosts && typeof hosts.getIPHints === 'function') ? hosts : (hosts ? hosts.hosts : {});
+}
+
+function hasMacRangeSupport() {
+	return Boolean(validation.types.macrange);
+}
 
 function renderCapsule(label, val, inv, hint, valueStyle, containerStyle, valueClass) {
 	const attr = {
@@ -107,19 +130,28 @@ function addTimeRestrictions(s) {
 
 function rule_limit_txt(sid, formatMode) {
 	const limit = uci.get('firewall', sid, 'limit');
-	const m = limit ? String(limit).match(/^(\d+)\/([smhd])\w*$/i) : null;
+	const m = limit ? String(limit).match(/^[ \t]*(!)?[ \t]*(\d+)\/([smhd])\w*$/i) : null;
 	const l = m ? {
-		num: +m[1],
-		unit: ({ s: _('second'), m: _('minute'), h: _('hour'), d: _('day') })[m[2].toLowerCase()],
+		num: +m[2],
+		inv: Boolean(m[1]),
+		unit: ({ s: _('second'), m: _('minute'), h: _('hour'), d: _('day') })[m[3].toLowerCase()],
 		burst: uci.get('firewall', sid, 'limit_burst')
 	} : null;
 
 	if (!l)
 		return (formatMode === 'text') ? '' : null;
 
-	return (formatMode === 'text')
-		? fwtool.fmt(_('Limit matching to <var>%{limit.num}</var> packets per <var>%{limit.unit}</var>%{limit.burst? burst <var>%{limit.burst}</var>}'), { limit: l })
-		: renderCapsule(_('Limit'), fwtool.fmt(_('%{limit.num}/%{limit.unit}%{limit.burst? burst %{limit.burst}}'), { limit: l }));
+	if (formatMode === 'text') {
+		/* Insert '>' as a node: fwtool.fmt joins markup and assigns innerHTML. */
+		return fwtool.fmt(_('Limit matching to %{limit.inv?%{gt}}<var>%{limit.num}</var> packets per <var>%{limit.unit}</var>%{limit.burst? burst <var>%{limit.burst}</var>}'), {
+			limit: l,
+			gt: E('span', [ '>' ])
+		});
+	}
+
+	const rate = (l.inv ? '>' : '') + l.num;
+	const text = l.burst ? _('%s/%s (burst %s)').format(rate, l.unit, l.burst) : _('%s/%s').format(rate, l.unit);
+	return renderCapsule(_('Limit'), text);
 }
 
 function rule_time_txt(sid) {
@@ -229,6 +261,9 @@ function createSectionAccordion(title, node, isBlockHeader, hasSections) {
 }
 
 return baseclass.extend({
+	fetchNetworkDevices,
+	toFwtoolHosts,
+	hasMacRangeSupport,
 	renderCapsule,
 	renderGroup,
 	renderZoneBadge,

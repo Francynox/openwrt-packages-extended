@@ -1,7 +1,7 @@
 'use strict';
 'require view';
 'require ui';
-'require rpc';
+'require network';
 'require uci';
 'require form';
 'require tools.firewall as fwtool';
@@ -132,22 +132,10 @@ function validate_opt_family(m, section_id, opt) {
 }
 
 return view.extend({
-	callHostHints: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getHostHints',
-		expect: { '': {} }
-	}),
-
-	callNetworkDevices: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getNetworkDevices',
-		expect: { '': {} }
-	}),
-
 	load() {
 		return Promise.all([
-			this.callHostHints(),
-			this.callNetworkDevices(),
+			network.getHostHints(),
+			hybridtool.fetchNetworkDevices(),
 			uci.load('firewall')
 		]);
 	},
@@ -157,6 +145,7 @@ return view.extend({
 	},
 
 	renderNats([hosts, devs]) {
+		const fwHosts = hybridtool.toFwtoolHosts(hosts);
 		const m = new form.Map('firewall', null, null);
 
 		const searchInput = hybridtool.createSearchInput(_('Live Filter (e.g. "wan", "192.168.1")...'));
@@ -202,8 +191,8 @@ return view.extend({
 				if (String(val).includes('6')) return 'ipv6';
 			};
 			oFamily.validate = function (section_id, value) {
-				fwtool.updateHostHints(this.map, section_id, 'src_ip', value, hosts);
-				fwtool.updateHostHints(this.map, section_id, 'dest_ip', value, hosts);
+				fwtool.updateHostHints(this.map, section_id, 'src_ip', value, fwHosts);
+				fwtool.updateHostHints(this.map, section_id, 'dest_ip', value, fwHosts);
 				return validate_opt_family(this, section_id, 'family');
 			};
 
@@ -264,7 +253,7 @@ return view.extend({
 			o.allowany = true;
 			o.default = 'lan';
 
-			o = fwtool.addIPOption(s, 'general', 'src_ip', _('Source address'), _('Match forwarded traffic from this IP or range.'), '', hosts);
+			o = fwtool.addIPOption(s, 'general', 'src_ip', _('Source address'), _('Match forwarded traffic from this IP or range.'), '', fwHosts);
 			o = s.getOption ? s.getOption('src_ip') : null;
 			if (o) {
 				o.rmempty = true;
@@ -282,7 +271,7 @@ return view.extend({
 			o.depends({ proto: 'tcp', '!contains': true });
 			o.depends({ proto: 'udp', '!contains': true });
 
-			fwtool.addIPOption(s, 'general', 'dest_ip', _('Destination address'), _('Match forwarded traffic directed at the given IP address.'), '', hosts);
+			fwtool.addIPOption(s, 'general', 'dest_ip', _('Destination address'), _('Match forwarded traffic directed at the given IP address.'), '', fwHosts);
 			o = s.getOption ? s.getOption('dest_ip') : null;
 			if (o) {
 				o.rmempty = true;
