@@ -103,13 +103,16 @@ function renderZoneRefList(refs, label, groupMap, emptyText) {
 
 function renderLimitCapsule(sid) {
 	const limit = uci.get('firewall', sid, 'limit');
-	const m = limit ? String(limit).match(/^(\d+)\/([smhd])\w*$/i) : null;
+	const m = limit ? String(limit).match(/^[ \t]*(!)?[ \t]*(\d+)\/([smhd])\w*$/i) : null;
 	if (!m)
 		return null;
 
-	const unit = ({ s: _('sec'), m: _('min'), h: _('hour'), d: _('day') })[m[2].toLowerCase()] || m[2];
+	const num = +m[2];
+	const inv = Boolean(m[1]);
+	const unit = ({ s: _('sec'), m: _('min'), h: _('hour'), d: _('day') })[m[3].toLowerCase()] || m[3];
+	const rate = (inv ? '>' : '') + num;
 	const burst = uci.get('firewall', sid, 'limit_burst');
-	const text = burst ? _('%s/%s (burst %s)').format(m[1], unit, burst) : _('%s/%s').format(m[1], unit);
+	const text = burst ? _('%s/%s (burst %s)').format(rate, unit, burst) : _('%s/%s').format(rate, unit);
 
 	return renderCapsule(_('Limit'), text);
 }

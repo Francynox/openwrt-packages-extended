@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require rpc';
+'require network';
 'require uci';
 'require form';
 'require tools.firewall-extended as fwx';
@@ -22,7 +23,7 @@ function renderSrcColumn(sid, hosts, groupMap) {
 	fwx.map_invert(uci.get('firewall', sid, 'src_mac'), 'toUpperCase').forEach(mac => {
 		addrItems.push(fwxui.renderCapsule('MAC', mac.val, {
 			inv: mac.inv,
-			hint: hosts[mac.val]?.name
+			hint: hosts.getHostnameByMACAddr(mac.val)
 		}));
 	});
 	fwx.map_invert(uci.get('firewall', sid, 'src_port')).forEach(p => {
@@ -173,29 +174,17 @@ function validate_opt_family(m, section_id, opt) {
 }
 
 return view.extend({
-	callHostHints: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getHostHints',
-		expect: { '': {} }
-	}),
-
 	callConntrackHelpers: rpc.declare({
 		object: 'luci',
 		method: 'getConntrackHelpers',
 		expect: { result: [] }
 	}),
 
-	callNetworkDevices: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getNetworkDevices',
-		expect: { '': {} }
-	}),
-
 	load() {
 		return Promise.all([
-			this.callHostHints(),
+			network.getHostHints(),
 			this.callConntrackHelpers(),
-			this.callNetworkDevices(),
+			fwx.fetchNetworkDevices(),
 			uci.load('firewall')
 		]);
 	},
@@ -346,7 +335,6 @@ return view.extend({
 		o = fwx.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'),
 			_('Only match incoming traffic from these MACs.'), hosts);
 		o.rmempty = true;
-		o.datatype = 'list(neg(macaddr))';
 
 		o = fwx.addIPOption(s, 'advanced', 'src_ip', _('Source IP address'),
 			_('Only match incoming traffic from this IP or range.'), '', hosts, false);

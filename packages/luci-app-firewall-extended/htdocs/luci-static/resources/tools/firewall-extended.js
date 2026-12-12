@@ -4,8 +4,26 @@
 'require ui';
 'require uci';
 'require form';
+'require rpc';
+'require network';
 'require validation';
 'require firewall as fwmodel';
+
+const callNetworkDevices = rpc.declare({
+	object: 'luci-rpc',
+	method: 'getNetworkDevices',
+	expect: { '': {} }
+});
+
+function fetchNetworkDevices() {
+	return (typeof network.fetchNetworkDevices === 'function')
+		? network.fetchNetworkDevices()
+		: callNetworkDevices();
+}
+
+function hasMacRangeSupport() {
+	return Boolean(validation.types.macrange);
+}
 
 const protocols = [
 	'ip', 0, 'IP',
@@ -738,12 +756,13 @@ function addMarkOption(s, is_target) {
 function addLimitOption(s) {
 	const o = s.taboption('advanced', form.Value, 'limit',
 		_('Limit matching'),
-		_('Limits traffic matching to the specified rate.'));
+		_('Limits traffic matching to the specified rate. Prefix with ! to match packets exceeding the rate.'));
 
 	o.modalonly = true;
 	o.rmempty = true;
 	o.placeholder = _('unlimited');
 	o.value('10/second');
+	o.value('!10/second');
 	o.value('60/minute');
 	o.value('3/hour');
 	o.value('500/day');
@@ -751,23 +770,18 @@ function addLimitOption(s) {
 		if (value === '')
 			return true;
 
-		const m = String(value).toLowerCase().match(/^(?:0x[0-9a-f]{1,8}|[0-9]{1,10})\/([a-z]+)$/);
+		const raw = String(value).replace(/^[ \t]*!/, '').trim();
+		const m = raw.match(/^([0-9]{1,10})\/([a-z]+)$/);
 		const units = ['second', 'minute', 'hour', 'day'];
-		let matched = false;
 
-		if (m) {
+		if (m && Number(m[1]) > 0) {
 			for (let u of units) {
-				if (u.indexOf(m[1]) === 0) {
-					matched = true;
-					break;
-				}
+				if (u.indexOf(m[2]) === 0)
+					return true;
 			}
 		}
 
-		if (!m || !matched)
-			return _('Invalid limit value');
-
-		return true;
+		return _('Invalid limit value');
 	};
 
 	return o;
@@ -790,30 +804,42 @@ function addLimitBurstOption(s) {
 function transformHostHints(family, hosts) {
 	const choice_values = [];
 	const choice_labels = {};
+	const normFamily = (family === 'ipv4' || family === 'ipv6') ? family : '';
+
+	if (hosts && typeof hosts.getIPHints === 'function') {
+		for (const [val, txt] of hosts.getIPHints(normFamily)) {
+			choice_values.push(val);
+			choice_labels[val] = E([], [val, ' (', E('strong', {}, [txt]), ')']);
+		}
+
+		return [choice_values, choice_labels];
+	}
+
+	const rawHosts = (hosts && L.isObject(hosts.hosts)) ? hosts.hosts : (hosts || {});
 	const ip6addrs = {};
 	const ipaddrs = {};
 
-	for (let mac in hosts) {
-		L.toArray(hosts[mac].ipaddrs || hosts[mac].ipv4).forEach(function(ip) {
+	for (let mac in rawHosts) {
+		L.toArray(rawHosts[mac].ipaddrs || rawHosts[mac].ipv4).forEach(function(ip) {
 			ipaddrs[ip] = mac;
 		});
 
-		L.toArray(hosts[mac].ip6addrs || hosts[mac].ipv6).forEach(function(ip) {
+		L.toArray(rawHosts[mac].ip6addrs || rawHosts[mac].ipv6).forEach(function(ip) {
 			ip6addrs[ip] = mac;
 		});
 	}
 
-	if (!family || family === 'ipv4' || family === 'any') {
+	if (!normFamily || normFamily === 'ipv4') {
 		L.sortedKeys(ipaddrs, null, 'addr').forEach(function(ip) {
-			const txt = hosts[ipaddrs[ip]].name || ipaddrs[ip];
+			const txt = rawHosts[ipaddrs[ip]].name || ipaddrs[ip];
 			choice_values.push(ip);
 			choice_labels[ip] = E([], [ip, ' (', E('strong', {}, [txt]), ')']);
 		});
 	}
 
-	if (!family || family === 'ipv6' || family === 'any') {
+	if (!normFamily || normFamily === 'ipv6') {
 		L.sortedKeys(ip6addrs, null, 'addr').forEach(function(ip) {
-			const txt = hosts[ip6addrs[ip]].name || ip6addrs[ip];
+			const txt = rawHosts[ip6addrs[ip]].name || ip6addrs[ip];
 			choice_values.push(ip);
 			choice_labels[ip] = E([], [ip, ' (', E('strong', {}, [txt]), ')']);
 		});
@@ -904,20 +930,28 @@ function addLocalIPOption(s, tab, name, label, description, devices) {
 }
 
 function addMACOption(s, tab, name, label, description, hosts) {
+	const hasMacRange = hasMacRangeSupport();
 	const o = s.taboption(tab, CBIDynamicMultiValueList, name, label, description);
 
 	o.modalonly = true;
-	o.datatype = 'list(neg(macaddr))';
-	o.placeholder = _('-- add MAC --');
+	o.datatype = hasMacRange ? 'list(neg(or(macaddr,macrange)))' : 'list(neg(macaddr))';
+	o.placeholder = hasMacRange ? _('-- add MAC or MAC range --') : _('-- add MAC --');
 
-	L.sortedKeys(hosts).forEach(function(mac) {
-		o.value(mac, E([], [mac, ' (', E('strong', {}, [
-			hosts[mac].name ||
-			L.toArray(hosts[mac].ipaddrs || hosts[mac].ipv4)[0] ||
-			L.toArray(hosts[mac].ip6addrs || hosts[mac].ipv6)[0] ||
-			'?'
-		]), ')']));
-	});
+	if (hosts && typeof hosts.getMACHints === 'function') {
+		for (const [mac, hint] of hosts.getMACHints())
+			o.value(mac, E([], [mac, ' (', E('strong', {}, [hint || '?']), ')']));
+	}
+	else {
+		const rawHosts = (hosts && L.isObject(hosts.hosts)) ? hosts.hosts : (hosts || {});
+		L.sortedKeys(rawHosts).forEach(function(mac) {
+			o.value(mac, E([], [mac, ' (', E('strong', {}, [
+				rawHosts[mac].name ||
+				L.toArray(rawHosts[mac].ipaddrs || rawHosts[mac].ipv4)[0] ||
+				L.toArray(rawHosts[mac].ip6addrs || rawHosts[mac].ipv6)[0] ||
+				'?'
+			]), ')']));
+		});
+	}
 
 	return o;
 }
@@ -1077,6 +1111,8 @@ function addTimeRestrictions(s) {
 }
 
 return baseclass.extend({
+	fetchNetworkDevices,
+	hasMacRangeSupport,
 	lookupProto,
 	map_invert,
 	parseProto,

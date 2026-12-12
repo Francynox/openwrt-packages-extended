@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require rpc';
+'require network';
 'require uci';
 'require form';
 'require tools.widgets as widgets';
@@ -35,7 +36,7 @@ function renderRuleSrc(sid, hosts, groupMap) {
 	fwx.map_invert(uci.get('firewall', sid, 'src_mac'), 'toUpperCase').forEach(mac => {
 		addrItems.push(fwxui.renderCapsule('MAC', mac.val, {
 			inv: mac.inv,
-			hint: hosts[mac.val]?.name
+			hint: hosts.getHostnameByMACAddr(mac.val)
 		}));
 	});
 	fwx.map_invert(uci.get('firewall', sid, 'src_port')).forEach(p => {
@@ -140,12 +141,6 @@ function renderRuleAction(sid, ctHelpers) {
 }
 
 return view.extend({
-	callHostHints: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getHostHints',
-		expect: { '': {} }
-	}),
-
 	callConntrackHelpers: rpc.declare({
 		object: 'luci',
 		method: 'getConntrackHelpers',
@@ -154,7 +149,7 @@ return view.extend({
 
 	load() {
 		return Promise.all([
-			this.callHostHints(),
+			network.getHostHints(),
 			this.callConntrackHelpers(),
 			uci.load('firewall')
 		]);
@@ -377,7 +372,11 @@ return view.extend({
 		o.modalonly = true;
 		o.rmempty = true;
 
-		fwx.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'), null, hosts);
+		if (fwx.hasMacRangeSupport())
+			fwx.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address (range)'),
+				_('Enter a MAC address or a range'), hosts);
+		else
+			fwx.addMACOption(s, 'advanced', 'src_mac', _('Source MAC address'), null, hosts);
 		fwx.addIPOption(s, 'general', 'src_ip', _('Source address'), null, '', hosts, true);
 
 		o = s.taboption('general', form.Value, 'src_port', _('Source port'));

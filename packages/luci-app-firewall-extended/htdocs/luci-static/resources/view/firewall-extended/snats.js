@@ -1,6 +1,6 @@
 'use strict';
 'require view';
-'require rpc';
+'require network';
 'require uci';
 'require form';
 'require tools.widgets as widgets';
@@ -171,22 +171,10 @@ function validateNatZones(section, section_id) {
 }
 
 return view.extend({
-	callHostHints: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getHostHints',
-		expect: { '': {} }
-	}),
-
-	callNetworkDevices: rpc.declare({
-		object: 'luci-rpc',
-		method: 'getNetworkDevices',
-		expect: { '': {} }
-	}),
-
 	load() {
 		return Promise.all([
-			this.callHostHints(),
-			this.callNetworkDevices(),
+			network.getHostHints(),
+			fwx.fetchNetworkDevices(),
 			uci.load('firewall')
 		]);
 	},
