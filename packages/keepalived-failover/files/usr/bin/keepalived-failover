@@ -1,0 +1,429 @@
+#!/usr/bin/ucode --
+
+'use strict';
+
+import { access, dirname, mkdir, open, rename, stat, unlink, writefile } from 'fs';
+import { LOG_DAEMON, LOG_ERR, LOG_INFO, LOG_WARNING, openlog, syslog } from 'log';
+import {
+	ACTION_MAP,
+	DEFAULT_INITD_DIR,
+	DEFAULT_KEEPALIVED_STATUS_DIR,
+	DEFAULT_LOCK_FILE,
+	DEFAULT_STATE_DIR,
+	DEMOTE_EVENTS,
+	VALID_SERVICE_ACTIONS,
+	build_status,
+	filter_sections,
+	is_keepalived_running,
+	is_valid_service_name,
+	load_config,
+	read_state,
+	read_vrrp_targets,
+	run_init
+} from 'keepalived_failover';
+
+const KEEPALIVED_STATUS_DIR = getenv('KEEPALIVED_STATUS_DIR') || DEFAULT_KEEPALIVED_STATUS_DIR;
+const STATE_DIR = getenv('KEEPALIVED_FAILOVER_STATE_DIR') || DEFAULT_STATE_DIR;
+const STATE_FILE = `${STATE_DIR}/state.json`;
+const LOCK_FILE = getenv('KEEPALIVED_FAILOVER_LOCK_FILE') || DEFAULT_LOCK_FILE;
+const INITD_DIR = getenv('KEEPALIVED_FAILOVER_INITD_DIR') || DEFAULT_INITD_DIR;
+const UCI_CONF_DIR = getenv('KEEPALIVED_FAILOVER_CONF_DIR') || null;
+
+const LOG_LEVELS = {
+	err: LOG_ERR,
+	warning: LOG_WARNING,
+	info: LOG_INFO
+};
+let log_opened = false;
+
+function log(level, msg) {
+	if (getenv('KEEPALIVED_FAILOVER_QUIET') == '1')
+		return;
+
+	if (!log_opened) {
+		openlog('keepalived-failover', 0, LOG_DAEMON);
+		log_opened = true;
+	}
+
+	syslog(LOG_LEVELS[level] ?? LOG_INFO, '%s', msg);
+}
+
+function ensure_dir(path) {
+	if (stat(path)?.type == 'directory')
+		return true;
+
+	let parent = dirname(path);
+	if (parent && parent != path && !ensure_dir(parent))
+		return false;
+
+	return mkdir(path, 0o755) === true || stat(path)?.type == 'directory';
+}
+
+function acquire_lock(non_blocking) {
+	let dir = dirname(LOCK_FILE);
+	if (dir)
+		ensure_dir(dir);
+
+	// Open with 'e' (O_CLOEXEC) so child init scripts / daemons do not inherit the lock FD
+	let fd = open(LOCK_FILE, 'we');
+	if (!fd) {
+		log('err', `failed to open lockfile ${LOCK_FILE}`);
+		return { fd: null, error: 'lock_failed' };
+	}
+
+	let mode = non_blocking ? 'xn' : 'x';
+	if (fd.lock(mode) !== true) {
+		fd.close();
+		if (!non_blocking)
+			log('err', `failed to acquire lock ${LOCK_FILE}`);
+		return { fd: null, error: non_blocking ? 'busy' : 'lock_failed' };
+	}
+
+	return { fd, error: null };
+}
+
+function release_lock(fd) {
+	if (!fd)
+		return;
+	fd.lock('u');
+	fd.close();
+}
+
+function write_state(state, rules) {
+	if (!ensure_dir(STATE_DIR)) {
+		log('err', `failed to create state directory ${STATE_DIR}`);
+		return false;
+	}
+
+	if (rules)
+		state.sections = filter_sections(state.sections, rules);
+
+	state.updated = time();
+	let tmp = `${STATE_FILE}.tmp`;
+	if (writefile(tmp, sprintf('%.2J\n', state)) === null) {
+		log('err', `failed to write state file ${tmp}`);
+		return false;
+	}
+
+	if (rename(tmp, STATE_FILE) !== true) {
+		unlink(tmp);
+		log('err', `failed to rename ${tmp} to ${STATE_FILE}`);
+		return false;
+	}
+
+	return true;
+}
+
+function exec_service_action(rule, action, dry_run) {
+	if (!(action in VALID_SERVICE_ACTIONS)) {
+		log('warning', `invalid action "${action}" for service "${rule.service}"`);
+		return { executed: false, ok: false, outcome: 'invalid_action' };
+	}
+
+	if (action == 'ignore')
+		return { executed: false, ok: true, outcome: 'ignored' };
+
+	if (!is_valid_service_name(rule.service)) {
+		log('err', `invalid service name "${rule.service}" in section ${rule.id}`);
+		return { executed: false, ok: false, outcome: 'invalid_service' };
+	}
+
+	let rc = `${INITD_DIR}/${rule.service}`;
+	let st = stat(rc);
+	if (!st || st.type != 'file' || !access(rc, 'x')) {
+		log('err', `init script not found or not executable: ${rc}`);
+		return { executed: false, ok: false, outcome: 'missing' };
+	}
+
+	let cmd = action;
+	if (action == 'start_or_restart') {
+		if (rule.skip_running_check) {
+			cmd = 'restart';
+		} else {
+			let running = (run_init(rc, 'running') == 0);
+			cmd = running ? 'restart' : 'start';
+		}
+	} else if (!rule.skip_running_check) {
+		let running = (run_init(rc, 'running') == 0);
+		if (action == 'start' && running)
+			return { executed: false, ok: true, outcome: 'already_running' };
+		if (action == 'stop' && !running)
+			return { executed: false, ok: true, outcome: 'already_stopped' };
+		if ((action == 'reload' || action == 'restart') && !running)
+			return { executed: false, ok: true, outcome: 'not_running' };
+	}
+
+	if (dry_run)
+		return { executed: false, ok: true, outcome: `would_${cmd}` };
+
+	log('info', `executing "${rc} ${cmd}"`);
+	let code = run_init(rc, cmd);
+	if (code != 0) {
+		log('err', `"${rc} ${cmd}" failed with exit code ${code}`);
+		return { executed: true, ok: false, outcome: 'failed', code };
+	}
+
+	return { executed: true, ok: true, outcome: 'ok', code: 0 };
+}
+
+function rule_matches_event(rule, ev_action, ev_type, ev_name) {
+	if (!rule.enabled)
+		return false;
+
+	// OpenWrt keepalived.init emits NOTIFY_STOP for vrrp_instance, not vrrp_sync_group,
+	// so global shutdown maps to sync-group rules to avoid firing instance/any rules twice.
+	if (ev_action == 'shutdown')
+		return rule.target_type == 'group';
+
+	if (ev_type != 'instance' && ev_type != 'group')
+		return false;
+
+	if (rule.target_type == 'any')
+		return true;
+
+	if (rule.target_type != ev_type)
+		return false;
+
+	if (length(rule.target_name) && rule.target_name != ev_name)
+		return false;
+
+	return true;
+}
+
+function record_result(state, rule, ev_action, target_label, action, res) {
+	state.sections[rule.id] = {
+		service: rule.service,
+		event: ev_action,
+		target: target_label,
+		action,
+		executed: res.executed,
+		ok: res.ok,
+		outcome: res.outcome,
+		time: time()
+	};
+}
+
+function cmd_handle(args) {
+	let ev_action = args[0] || getenv('ACTION') || '';
+	let ev_type = lc(args[1] || getenv('TYPE') || '');
+	let ev_name = args[2] || getenv('NAME') || '';
+
+	let opt_key = ACTION_MAP[ev_action];
+	if (!opt_key)
+		return 0;
+
+	let lock_res = acquire_lock(false);
+	if (!lock_res.fd)
+		return 1;
+
+	let cfg = load_config(UCI_CONF_DIR);
+	if (!cfg.enabled) {
+		release_lock(lock_res.fd);
+		return 0;
+	}
+
+	let state = read_state(STATE_FILE);
+	let changed = false;
+	let target_label = ev_action == 'shutdown'
+		? 'shutdown'
+		: `${uc(ev_type)}/${ev_name}`;
+
+	let ordered_rules = (cfg.reverse_on_demote && DEMOTE_EVENTS[ev_action])
+		? reverse(cfg.rules)
+		: cfg.rules;
+
+	for (let rule in ordered_rules) {
+		if (!rule_matches_event(rule, ev_action, ev_type, ev_name))
+			continue;
+
+		let svc_action = rule[opt_key] || 'ignore';
+		let res = exec_service_action(rule, svc_action, false);
+		record_result(state, rule, ev_action, target_label, svc_action, res);
+		changed = true;
+	}
+
+	if (changed)
+		write_state(state, cfg.rules);
+
+	release_lock(lock_res.fd);
+	return 0;
+}
+
+function pick_reconcile_target(rule, targets) {
+	let matched = [];
+	for (let t in targets) {
+		if (!ACTION_MAP[t.status])
+			continue;
+
+		if (rule_matches_event(rule, t.status, t.type, t.name))
+			push(matched, t);
+	}
+
+	if (!length(matched))
+		return null;
+
+	// targets are pre-sorted by (type, name); pick most recent transition with deterministic tie-break
+	let best = matched[0];
+	for (let i = 1; i < length(matched); i++) {
+		if (matched[i].time > best.time)
+			best = matched[i];
+	}
+	return best;
+}
+
+function cmd_reconcile(args) {
+	let dry_run = false;
+	let as_json = false;
+	let no_wait = false;
+
+	for (let a in args) {
+		if (a == '--dry-run')
+			dry_run = true;
+		else if (a == '--json')
+			as_json = true;
+		else if (a == '--no-wait')
+			no_wait = true;
+	}
+
+	let lock_res = acquire_lock(no_wait);
+	if (!lock_res.fd) {
+		if (as_json)
+			print(sprintf('%J\n', { ok: false, error: lock_res.error, results: [] }));
+		else
+			warn(`keepalived-failover: ${lock_res.error}\n`);
+		return 1;
+	}
+
+	let cfg = load_config(UCI_CONF_DIR);
+	let keepalived_running = is_keepalived_running(INITD_DIR);
+
+	if (!cfg.enabled) {
+		release_lock(lock_res.fd);
+		if (as_json)
+			print(sprintf('%J\n', { ok: true, enabled: false, keepalived_running, results: [] }));
+		else
+			print('keepalived-failover is disabled\n');
+		return 0;
+	}
+
+	if (!keepalived_running) {
+		release_lock(lock_res.fd);
+		if (as_json)
+			print(sprintf('%J\n', {
+				ok: false,
+				enabled: true,
+				keepalived_running: false,
+				error: 'keepalived_not_running',
+				results: []
+			}));
+		else
+			print('keepalived is not running; skipping reconciliation of stale VRRP state\n');
+		return 1;
+	}
+
+	let targets = read_vrrp_targets(KEEPALIVED_STATUS_DIR);
+	let results = [];
+	let state = read_state(STATE_FILE);
+	let all_ok = true;
+
+	let plan = [];
+	for (let rule in cfg.rules) {
+		if (!rule.enabled)
+			continue;
+		push(plan, { rule, target: pick_reconcile_target(rule, targets) });
+	}
+
+	if (cfg.reverse_on_demote) {
+		let demotes = [];
+		let others = [];
+		for (let item in plan) {
+			if (item.target && DEMOTE_EVENTS[item.target.status])
+				push(demotes, item);
+			else
+				push(others, item);
+		}
+		plan = [...reverse(demotes), ...others];
+	}
+
+	for (let item in plan) {
+		let rule = item.rule;
+		let target = item.target;
+		if (!target) {
+			push(results, {
+				id: rule.id,
+				service: rule.service,
+				target: rule.target_type != 'any' && rule.target_name ? `${uc(rule.target_type)}/${rule.target_name}` : uc(rule.target_type),
+				event: null,
+				action: 'ignore',
+				executed: false,
+				ok: true,
+				outcome: 'no_target_state'
+			});
+			continue;
+		}
+
+		let opt_key = ACTION_MAP[target.status];
+		let svc_action = rule[opt_key] || 'ignore';
+		let res = exec_service_action(rule, svc_action, dry_run);
+		let target_label = `${uc(target.type)}/${target.name}`;
+
+		if (!res.ok)
+			all_ok = false;
+
+		if (!dry_run)
+			record_result(state, rule, target.status, target_label, svc_action, res);
+
+		push(results, {
+			id: rule.id,
+			service: rule.service,
+			target: target_label,
+			event: target.status,
+			action: svc_action,
+			executed: res.executed,
+			ok: res.ok,
+			outcome: res.outcome
+		});
+	}
+
+	if (!dry_run)
+		write_state(state, cfg.rules);
+
+	release_lock(lock_res.fd);
+
+	if (as_json) {
+		print(sprintf('%J\n', {
+			ok: all_ok,
+			enabled: true,
+			keepalived_running: true,
+			dry_run,
+			results
+		}));
+	} else {
+		for (let r in results)
+			printf('%s [%s %s]: %s -> %s\n', r.service, r.target, r.event || 'NONE', r.action, r.outcome);
+	}
+
+	return all_ok ? 0 : 1;
+}
+
+function cmd_status() {
+	print(sprintf('%.2J\n', build_status(UCI_CONF_DIR, INITD_DIR, KEEPALIVED_STATUS_DIR, STATE_FILE)));
+	return 0;
+}
+
+function usage() {
+	warn('Usage: keepalived-failover <handle|reconcile|status> [args...]\n');
+	return 2;
+}
+
+let cmd = ARGV[0];
+let rest = slice(ARGV, 1);
+
+if (cmd == 'handle')
+	exit(cmd_handle(rest));
+else if (cmd == 'reconcile')
+	exit(cmd_reconcile(rest));
+else if (cmd == 'status')
+	exit(cmd_status());
+else
+	exit(usage());

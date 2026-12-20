@@ -1,0 +1,18 @@
+{
+	"luci-app-keepalived-failover": {
+		"description": "Grant access to LuCI app keepalived-failover",
+		"read": {
+			"ubus": {
+				"keepalived-failover": [ "status" ],
+				"rc": [ "list" ]
+			},
+			"uci": [ "keepalived", "keepalived-failover" ]
+		},
+		"write": {
+			"ubus": {
+				"keepalived-failover": [ "reconcile" ]
+			},
+			"uci": [ "keepalived-failover" ]
+		}
+	}
+}
