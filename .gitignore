@@ -1,4 +1,4 @@
-bin
-logs
+/bin
+/logs
 *.pem
 openwrt-packages-extended.pem

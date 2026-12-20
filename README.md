@@ -34,6 +34,8 @@ apk update
 | ------- | ----------- |
 | `luci-app-firewall-extended` | Extended LuCI Firewall UI for `firewall4-extended` (replaces `luci-app-firewall`) |
 | `luci-app-firewall-hybrid` | Advanced Hybrid Firewall Status and Rules View for LuCI |
+| `ha-filesync` | Standalone sender-to-receiver file and directory synchronization over SSH |
+| `luci-app-ha-filesync` | LuCI web interface for managing HA File Sync status, files, keys, and peers |
 
 ### Package Details
 
@@ -45,3 +47,7 @@ apk update
 #### `luci-app-firewall-hybrid`
 - **Description:** LuCI interface for managing OpenWrt firewall hybrid views (Port Forwards, Traffic Rules, SNATs, IP Sets).
 - **Dependencies:** `luci-app-firewall`, `luci-base`
+
+#### `ha-filesync` & `luci-app-ha-filesync`
+- **Description:** Standalone sender-to-receiver file and directory synchronization over Dropbear/OpenSSH using pure `ucode` with two-step SHA-256 diffing, staged UCI validation, and a restricted forced-command agent. Supports per-file/directory sync status tracking, atomic updates, optional safe post-sync service reload/restart (only if running), periodic background sync (default 600s), and one-click SSH key generation and per-file force sync from **Services → HA File Sync**.
+- **Dependencies:** `ucode`, `ucode-mod-digest`, `ucode-mod-fs`, `ucode-mod-log`, `ucode-mod-uci` (`luci-app-ha-filesync` also depends on `luci-base`)

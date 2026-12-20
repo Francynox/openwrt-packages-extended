@@ -1,0 +1,116 @@
+#!/usr/bin/ucode --
+
+'use strict';
+
+import {
+	get_status,
+	keygen,
+	load_config,
+	reset_host,
+	run_agent,
+	run_sender_op,
+	setup,
+	test_peer
+} from 'ha_filesync';
+
+function cmd_setup(args) {
+	let clear = args && index(args, '--clear') >= 0;
+	let res = setup(clear);
+	return res.ok ? 0 : 1;
+}
+
+function cmd_keygen(args) {
+	let force = index(args, '--force') >= 0;
+	let as_json = index(args, '--json') >= 0;
+	let res = keygen(force);
+
+	if (as_json) {
+		print(sprintf('%J\n', res));
+	} else if (res.error == 'invalid_key_path') {
+		print('invalid key path\n');
+	} else if (res.error == 'keygen_failed') {
+		print('keygen failed\n');
+	} else {
+		print(`${res.public_key || 'failed'}\n`);
+	}
+	return res.ok ? 0 : 1;
+}
+
+function cmd_test_peer(args) {
+	let as_json = index(args, '--json') >= 0;
+	let pid = filter(args, (a) => a != '--json')[0];
+	let res = test_peer(pid);
+
+	if (as_json) {
+		print(sprintf('%J\n', res));
+	} else if (res.ok) {
+		let label = res.hostname || res.address || pid;
+		print(`OK: ${label} (${res.role})\n`);
+	} else {
+		print(`FAIL: ${res.detail || res.error}\n`);
+	}
+	return res.ok ? 0 : 1;
+}
+
+function cmd_reset_host(args) {
+	let as_json = index(args, '--json') >= 0;
+	let pid = filter(args, (a) => a != '--json')[0];
+	let res = reset_host(pid);
+
+	if (as_json) {
+		print(sprintf('%J\n', res));
+	} else if (res.ok) {
+		print(`OK: removed ${res.removed} host key entry(s) for ${res.address}\n`);
+	} else {
+		print(`FAIL: ${res.error}\n`);
+	}
+	return res.ok ? 0 : 1;
+}
+
+function cmd_status() {
+	print(sprintf('%.2J\n', get_status()));
+	return 0;
+}
+
+function cmd_check_sync(mode, args) {
+	let opts = { force: false, dry_run: false, as_json: false, id: null, peer: null };
+	for (let i = 0; i < length(args); i++) {
+		if (args[i] == '--force') opts.force = true;
+		else if (args[i] == '--dry-run') opts.dry_run = true;
+		else if (args[i] == '--json') opts.as_json = true;
+		else if (args[i] == '--id') opts.id = args[++i];
+		else if (args[i] == '--peer') opts.peer = args[++i];
+	}
+	let effective_mode = (mode == 'diff' || opts.dry_run) ? 'check' : mode;
+	let res = run_sender_op(effective_mode, opts);
+	if (opts.as_json) {
+		print(sprintf('%J\n', res));
+	} else {
+		if (res.error)
+			warn(`ha-filesync: ${res.error}\n`);
+		for (let fid in keys(res.files || {}))
+			for (let pid in keys(res.files[fid].peers || {}))
+				printf('%s -> %s: %s\n', res.files[fid].path, res.files[fid].peers[pid].peer_name || pid, res.files[fid].peers[pid].status);
+	}
+	return res.ok ? 0 : 1;
+}
+
+let cmd = ARGV[0], rest = slice(ARGV, 1);
+if (cmd == 'check' || cmd == 'diff' || cmd == 'sync') exit(cmd_check_sync(cmd, rest));
+else if (cmd == 'status') exit(cmd_status());
+else if (cmd == 'test-peer') exit(cmd_test_peer(rest));
+else if (cmd == 'reset-host') exit(cmd_reset_host(rest));
+else if (cmd == 'keygen') exit(cmd_keygen(rest));
+else if (cmd == 'setup') exit(cmd_setup(rest));
+else if (cmd == 'agent') exit(run_agent());
+else if (cmd == 'daemon') {
+	while (true) {
+		let cfg = load_config();
+		if (!cfg.enabled || cfg.role != 'sender' || cfg.sync_interval <= 0) exit(0);
+		run_sender_op('sync', { force: false });
+		sleep(cfg.sync_interval * 1000);
+	}
+} else {
+	warn('Usage: ha-filesync <check|diff|sync|status|test-peer|reset-host|keygen|setup|agent|daemon>\n');
+	exit(2);
+}

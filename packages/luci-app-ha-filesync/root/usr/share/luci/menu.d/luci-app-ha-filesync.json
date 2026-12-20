@@ -1,0 +1,31 @@
+{
+	"admin/services/ha-filesync": {
+		"title": "HA File Sync",
+		"order": 60,
+		"action": {
+			"type": "alias",
+			"path": "admin/services/ha-filesync/files"
+		},
+		"depends": {
+			"acl": [ "luci-app-ha-filesync" ]
+		}
+	},
+
+	"admin/services/ha-filesync/files": {
+		"title": "Files & Status",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "ha-filesync/files"
+		}
+	},
+
+	"admin/services/ha-filesync/settings": {
+		"title": "Settings & Peers",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "ha-filesync/settings"
+		}
+	}
+}

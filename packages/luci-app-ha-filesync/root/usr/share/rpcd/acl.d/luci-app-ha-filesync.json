@@ -1,0 +1,18 @@
+{
+	"luci-app-ha-filesync": {
+		"description": "Grant access to LuCI app ha-filesync",
+		"read": {
+			"ubus": {
+				"ha-filesync": [ "status" ],
+				"rc": [ "list" ]
+			},
+			"uci": [ "ha-filesync" ]
+		},
+		"write": {
+			"ubus": {
+				"ha-filesync": [ "check", "sync", "test_peer", "reset_host", "keygen" ]
+			},
+			"uci": [ "ha-filesync" ]
+		}
+	}
+}

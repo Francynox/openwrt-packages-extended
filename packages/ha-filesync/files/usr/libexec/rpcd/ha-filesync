@@ -1,0 +1,102 @@
+#!/usr/bin/ucode --
+
+'use strict';
+
+import { stdin } from 'fs';
+import {
+	get_status,
+	keygen,
+	reset_host,
+	run_sender_op,
+	test_peer
+} from 'ha_filesync';
+
+const SAFE_ID_RE = /^[a-zA-Z0-9._\/-]+$/;
+
+const METHODS = {
+	status: {},
+	check: { id: 'id', peer: 'peer' },
+	sync: { force: true, id: 'id', peer: 'peer' },
+	test_peer: { peer: 'peer' },
+	reset_host: { peer: 'peer' },
+	keygen: { force: true }
+};
+
+function is_valid_id(val) {
+	return type(val) == 'string' && length(val) > 0 && substr(val, 0, 1) != '-' && match(val, SAFE_ID_RE) != null;
+}
+
+function read_args() {
+	let raw = trim(stdin.read('all') || '');
+	if (!length(raw))
+		return {};
+	try {
+		let parsed = json(raw);
+		return type(parsed) == 'object' ? parsed : {};
+	} catch (e) {
+		return {};
+	}
+}
+
+function handle_call(method, args) {
+	if (method == 'status')
+		return get_status();
+
+	if (method == 'check' || method == 'sync') {
+		let id = args?.id;
+		let peer = args?.peer;
+
+		if (id != null && id !== '') {
+			if (!is_valid_id(id))
+				return { ok: false, error: 'invalid_id' };
+		} else {
+			id = null;
+		}
+
+		if (peer != null && peer !== '') {
+			if (!is_valid_id(peer))
+				return { ok: false, error: 'invalid_peer' };
+		} else {
+			peer = null;
+		}
+
+		return run_sender_op(method, {
+			force: method == 'sync' && !!args?.force,
+			id,
+			peer
+		});
+	}
+
+	if (method == 'test_peer') {
+		let peer = args?.peer;
+		if (!is_valid_id(peer))
+			return { ok: false, error: 'invalid_peer' };
+		return test_peer(peer);
+	}
+
+	if (method == 'reset_host') {
+		let peer = args?.peer;
+		if (!is_valid_id(peer))
+			return { ok: false, error: 'invalid_peer' };
+		return reset_host(peer);
+	}
+
+	if (method == 'keygen')
+		return keygen(!!args?.force);
+
+	return { ok: false, error: 'unknown_method' };
+}
+
+if (ARGV[0] == 'list') {
+	print(sprintf('%J\n', METHODS));
+	exit(0);
+}
+
+if (ARGV[0] == 'call') {
+	let method = ARGV[1];
+	let args = (method == 'status') ? {} : read_args();
+	print(sprintf('%J\n', handle_call(method, args)));
+	exit(0);
+}
+
+exit(1);

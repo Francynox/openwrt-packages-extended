@@ -1,0 +1,7 @@
+config globals 'globals'
+	option enabled '1'
+	option role 'sender'
+	option sync_interval '600'
+	option ssh_key '/etc/ha-filesync/id_ed25519'
+	option ssh_timeout '10'
+	option allow_service_reload '1'
