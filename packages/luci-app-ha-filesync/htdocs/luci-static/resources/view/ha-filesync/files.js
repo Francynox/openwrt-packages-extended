@@ -4,6 +4,7 @@
 'require uci';
 'require rpc';
 'require ui';
+'require dom';
 'require poll';
 
 const callRcList = rpc.declare({
@@ -40,6 +41,267 @@ const STATUS_META = {
 	type_mismatch: { label: _('Type Mismatch'), color: '#c62828' },
 	error: { label: _('Error'), color: '#c62828' }
 };
+
+const SERVICE_NAME_RE = /^[a-zA-Z0-9._-]+$/;
+
+function isValidServiceName(name) {
+	return Boolean(name && name !== '.' && name !== '..' && SERVICE_NAME_RE.test(name));
+}
+
+function parseServiceSpec(raw) {
+	if (typeof(raw) !== 'string')
+		return null;
+	const parts = raw.trim().split(':');
+	if (parts.length !== 2 && parts.length !== 3)
+		return null;
+	const service = parts[0].trim();
+	const action = parts[1].trim();
+	if (!isValidServiceName(service))
+		return null;
+	if (action !== 'reload' && action !== 'restart')
+		return null;
+	let skip_running_check = false;
+	if (parts.length === 3) {
+		if (parts[2].trim() !== 'always')
+			return null;
+		skip_running_check = true;
+	}
+	return { service, action, skip_running_check };
+}
+
+function formatServiceSpec(entry) {
+	return entry.skip_running_check
+		? '%s:%s:always'.format(entry.service, entry.action)
+		: '%s:%s'.format(entry.service, entry.action);
+}
+
+const ServiceListWidget = ui.AbstractElement.extend({
+	__init__(items, choices, options) {
+		this.choices = choices || {};
+		this.options = options || {};
+		this.rows = [];
+		this.initialItems = L.toArray(items).map(parseServiceSpec).filter(Boolean);
+		this.validState = true;
+		this.validationError = '';
+	},
+
+	render() {
+		const frameEl = E('div', {
+			'id': this.options.id,
+			'class': 'cbi-value-field-services',
+			'style': 'display:flex;flex-direction:column;gap:6px;width:100%;'
+		});
+		this.node = frameEl;
+		this.rowsContainer = E('div', { 'style': 'display:flex;flex-direction:column;gap:6px;' });
+		this.emptyEl = E('div', { 'style': 'color:#757575;font-size:90%;font-style:italic;' },
+			_('No post-sync services configured.'));
+		this.errorEl = E('div', { 'style': 'color:#c62828;font-size:85%;display:none;' });
+
+		const addBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-add',
+			'disabled': this.options.disabled ? '' : null,
+			'click': () => {
+				this.addRow({ service: '', action: 'reload', skip_running_check: false });
+				this.markChanged(false);
+			}
+		}, _('Add Service'));
+
+		frameEl.appendChild(this.rowsContainer);
+		frameEl.appendChild(this.emptyEl);
+		frameEl.appendChild(this.errorEl);
+		frameEl.appendChild(E('div', {}, [ addBtn ]));
+
+		this.vfunc = () => this.validateRows(true);
+		this.setValue(this.initialItems);
+		dom.bindClassInstance(frameEl, this);
+		return frameEl;
+	},
+
+	updateEmptyState() {
+		if (this.emptyEl)
+			this.emptyEl.style.display = this.rows.length ? 'none' : '';
+	},
+
+	addRow(entry) {
+		const combo = new ui.Combobox(entry.service || '', this.choices, {
+			select_placeholder: _('-- Select service --'),
+			custom_placeholder: _('-- custom --'),
+			disabled: this.options.disabled
+		});
+		const comboNode = combo.render();
+		comboNode.style.minWidth = '160px';
+		comboNode.style.flex = '1 1 160px';
+
+		const actionSelect = E('select', {
+			'class': 'cbi-input-select',
+			'style': 'width:auto;min-width:105px;',
+			'disabled': this.options.disabled ? '' : null
+		}, [
+			E('option', { 'value': 'reload' }, _('Reload')),
+			E('option', { 'value': 'restart' }, _('Restart'))
+		]);
+		actionSelect.value = (entry.action === 'restart') ? 'restart' : 'reload';
+
+		const skipInput = E('input', {
+			'type': 'checkbox',
+			'disabled': this.options.disabled ? '' : null
+		});
+		skipInput.checked = !!entry.skip_running_check;
+
+		const skipLabel = E('label', {
+			'style': 'display:inline-flex;align-items:center;gap:4px;white-space:nowrap;margin:0;font-weight:normal;',
+			'title': _('Run even if the service is not currently running (e.g. oneshot init scripts like firewall).')
+		}, [ skipInput, E('span', {}, _('Skip running check')) ]);
+
+		const rowObj = { combo, comboNode, actionSelect, skipInput, rowEl: null };
+
+		const removeBtn = E('button', {
+			'type': 'button',
+			'class': 'btn cbi-button cbi-button-remove',
+			'title': _('Remove service'),
+			'disabled': this.options.disabled ? '' : null,
+			'click': () => {
+				const idx = this.rows.indexOf(rowObj);
+				if (idx !== -1)
+					this.rows.splice(idx, 1);
+				rowObj.rowEl.remove();
+				this.updateEmptyState();
+				this.markChanged(true);
+			}
+		}, '×');
+
+		const rowEl = E('div', {
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px;border:1px solid #d0d0d0;border-radius:3px;'
+		}, [ comboNode, actionSelect, skipLabel, removeBtn ]);
+		rowObj.rowEl = rowEl;
+
+		comboNode.addEventListener('widget-change', (ev) => {
+			ev.stopPropagation();
+			this.markChanged(true);
+		});
+		actionSelect.addEventListener('change', () => this.markChanged(true));
+		skipInput.addEventListener('change', () => this.markChanged(true));
+
+		this.rows.push(rowObj);
+		this.rowsContainer.appendChild(rowEl);
+		this.updateEmptyState();
+	},
+
+	markChanged(showErrors) {
+		if (this.node) {
+			this.node.setAttribute('data-changed', 'true');
+			this.validateRows(showErrors);
+			this.node.dispatchEvent(new CustomEvent('widget-change', { bubbles: true }));
+			this.node.dispatchEvent(new CustomEvent('widget-update', { bubbles: true }));
+		}
+	},
+
+	validateRows(showErrors) {
+		const seen = {};
+		let firstErr = '';
+
+		this.rows.forEach((row) => {
+			const name = (row.combo.getValue() || '').trim();
+			let err = '';
+			if (!name)
+				err = _('Select or enter a service name for each row.');
+			else if (!isValidServiceName(name))
+				err = _('Invalid init script name "%s".').format(name);
+			else if (seen[name])
+				err = _('Duplicate service "%s".').format(name);
+			else
+				seen[name] = true;
+
+			if (err && !firstErr)
+				firstErr = err;
+
+			if (showErrors && err) {
+				row.comboNode.classList.add('cbi-input-invalid');
+				row.comboNode.setAttribute('data-tooltip', err);
+				row.comboNode.setAttribute('data-tooltip-style', 'error');
+			} else {
+				row.comboNode.classList.remove('cbi-input-invalid');
+				row.comboNode.removeAttribute('data-tooltip');
+				row.comboNode.removeAttribute('data-tooltip-style');
+			}
+		});
+
+		this.validState = !firstErr;
+		this.validationError = firstErr;
+
+		if (this.errorEl) {
+			if (showErrors && firstErr) {
+				this.errorEl.textContent = firstErr;
+				this.errorEl.style.display = '';
+			} else {
+				this.errorEl.textContent = '';
+				this.errorEl.style.display = 'none';
+			}
+		}
+
+		if (this.node) {
+			this.node.dispatchEvent(new CustomEvent(
+				this.validState ? 'validation-success' : 'validation-failure',
+				{ bubbles: true }
+			));
+		}
+
+		return this.validState;
+	},
+
+	isValid() {
+		return this.validateRows(true);
+	},
+
+	getValue() {
+		const out = [];
+		this.rows.forEach((row) => {
+			const service = (row.combo.getValue() || '').trim();
+			const action = (row.actionSelect.value === 'restart') ? 'restart' : 'reload';
+			const skip_running_check = !!row.skipInput.checked;
+			if (service)
+				out.push(formatServiceSpec({ service, action, skip_running_check }));
+		});
+		return out;
+	},
+
+	setValue(val) {
+		this.rows = [];
+		if (this.rowsContainer)
+			this.rowsContainer.innerHTML = '';
+		const items = L.toArray(val).map((item) =>
+			(typeof(item) === 'string') ? parseServiceSpec(item) : item
+		).filter((e) => e && e.service);
+		items.forEach((entry) => this.addRow(entry));
+		this.updateEmptyState();
+		this.validateRows(false);
+	}
+});
+
+const CBIServiceList = form.Value.extend({
+	__name__: 'CBI.ServiceList',
+
+	__init__(...args) {
+		this.super('__init__', args);
+		this.choices = {};
+	},
+
+	setChoices(names) {
+		this.choices = {};
+		(names || []).forEach((name) => {
+			this.choices[name] = name;
+		});
+	},
+
+	renderWidget(section_id, option_index, cfgvalue) {
+		const widget = new ServiceListWidget(L.toArray(cfgvalue), this.choices, {
+			id: this.cbid(section_id),
+			disabled: (this.readonly != null) ? this.readonly : this.map.readonly
+		});
+		return widget.render();
+	}
+});
 
 const FORBIDDEN_PATHS = [
 	'/',
@@ -165,9 +427,11 @@ function renderFileStatusCell(sectionId, statusData) {
 		else if (fp.checked_at)
 			details.push(_('Checked: %s').format(new Date(fp.checked_at * 1000).toLocaleTimeString()));
 
-		if (fp.service_result && fp.service_result.service) {
-			const sr = fp.service_result;
-			details.push('%s: %s (%s)'.format(sr.service, sr.action || 'none', sr.outcome || '-'));
+		if (Array.isArray(fp.service_results) && fp.service_results.length) {
+			fp.service_results.forEach((sr) => {
+				if (sr && sr.service)
+					details.push('%s: %s (%s)'.format(sr.service, sr.action || '-', sr.outcome || '-'));
+			});
 		}
 
 		const children = [ E('div', {}, line) ];
@@ -433,7 +697,7 @@ return view.extend({
 		};
 
 		const s = m.section(form.GridSection, 'file', _('Managed Files & Directories'),
-			_('Add individual files (e.g. /etc/config/dhcp) or directories (e.g. /etc/wireguard). Post-sync service reloads only run when the service is already running on the Receiver unless "Skip running check" is enabled.'));
+			_('Add individual files (e.g. /etc/config/dhcp) or directories (e.g. /etc/wireguard). Configure one or more post-sync services per entry with independent reload/restart action and running check.'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;
@@ -460,14 +724,21 @@ return view.extend({
 			return true;
 		};
 
-		o = s.option(form.DummyValue, '_service_summary', _('Post-Sync Service'));
+		o = s.option(form.DummyValue, '_service_summary', _('Post-Sync Services'));
 		o.modalonly = false;
 		o.textvalue = (section_id) => {
-			const svc = uci.get('ha-filesync', section_id, 'service') || '';
-			const act = uci.get('ha-filesync', section_id, 'service_action') || 'none';
-			if (!svc || act === 'none')
+			const specs = L.toArray(uci.get('ha-filesync', section_id, 'service'))
+				.map(parseServiceSpec)
+				.filter(Boolean);
+			if (!specs.length)
 				return '-';
-			return '%s (%s)'.format(svc, act);
+			return E('div', { 'style': 'display:flex;flex-direction:column;gap:2px;' },
+				specs.map((sp) => E('div', {},
+					sp.skip_running_check
+						? '%s (%s, %s)'.format(sp.service, sp.action, _('always'))
+						: '%s (%s)'.format(sp.service, sp.action)
+				))
+			);
 		};
 
 		o = s.option(form.DummyValue, '_sync_status', _('Sync Status'));
@@ -517,34 +788,12 @@ return view.extend({
 			return true;
 		};
 
-		o = s.option(form.Value, 'service', _('Service to Reload / Restart'),
-			_('Optional OpenWrt init script under /etc/init.d/ to trigger on the Receiver when this entry changes.'));
+		o = s.option(CBIServiceList, 'service', _('Post-Sync Services'),
+			_('Optional OpenWrt init scripts under /etc/init.d/ to trigger on the Receiver when this entry changes. Each service has its own action and running check setting.'));
 		o.optional = true;
+		o.rmempty = true;
 		o.modalonly = true;
-		o.value('', _('-- None --'));
-		serviceNames.forEach((name) => o.value(name, name));
-		o.validate = (section_id, value) => {
-			if (!value)
-				return true;
-			if (value === '.' || value === '..' || !/^[a-zA-Z0-9._-]+$/.test(value))
-				return _('Enter a valid init script name.');
-			return true;
-		};
-
-		o = s.option(form.ListValue, 'service_action', _('Post-Sync Action'),
-			_('Action executed on the Receiver after this entry is synced.'));
-		o.value('none', _('None'));
-		o.value('reload', _('Reload (if running)'));
-		o.value('restart', _('Restart (if running)'));
-		o.default = 'none';
-		o.modalonly = true;
-
-		o = s.option(form.Flag, 'skip_running_check', _('Skip running check'),
-			_('Enable for oneshot init scripts (such as firewall) that do not run as a background daemon.'));
-		o.default = '0';
-		o.modalonly = true;
-		o.depends('service_action', 'reload');
-		o.depends('service_action', 'restart');
+		o.setChoices(serviceNames);
 
 		return m.render();
 	}

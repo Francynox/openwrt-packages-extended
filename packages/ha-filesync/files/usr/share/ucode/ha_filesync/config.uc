@@ -24,6 +24,7 @@ const MAX_STAGING_BYTES = 8388608;
 const AUTH_BEGIN = '# BEGIN ha-filesync';
 const AUTH_END = '# END ha-filesync';
 const AGENT_CMD = '/usr/bin/ha-filesync agent';
+const SERVICE_NAME_RE = /^[a-zA-Z0-9._-]+$/;
 
 // Hard-coded non-overridable blacklist of critical host identity and tool paths.
 const FORBIDDEN_EXACT = {
@@ -106,6 +107,28 @@ function to_list(v) {
 	return length(trim(v || '')) ? [ v ] : [];
 }
 
+function parse_service_spec(raw) {
+	let s = trim(raw || '');
+	if (!length(s))
+		return null;
+	let parts = split(s, ':');
+	if (length(parts) != 2 && length(parts) != 3)
+		return null;
+	let name = trim(parts[0]);
+	let action = trim(parts[1]);
+	if (!length(name) || name == '.' || name == '..' || !match(name, SERVICE_NAME_RE))
+		return null;
+	if (action != 'reload' && action != 'restart')
+		return null;
+	let skip_running_check = false;
+	if (length(parts) == 3) {
+		if (trim(parts[2]) != 'always')
+			return null;
+		skip_running_check = true;
+	}
+	return { service: name, action, skip_running_check };
+}
+
 function load_config() {
 	let ctx = UCI_CONF_DIR ? cursor(UCI_CONF_DIR) : cursor();
 	let cfg = {
@@ -143,6 +166,25 @@ function load_config() {
 
 	ctx.foreach(CONFIG_NAME, 'file', (s) => {
 		let excludes = filter(map(to_list(s.exclude), (p) => trim(p || '')), (p) => length(p) > 0 && !has_forbidden_chars(p));
+		let services = [];
+		let seen_svc = {};
+		for (let raw in to_list(s.service)) {
+			let spec = parse_service_spec(raw);
+			if (!spec) {
+				if (length(trim(raw || '')))
+					log('warn', `ignoring invalid service spec "${raw}" in file entry ${s['.name']}`);
+				continue;
+			}
+			if (!seen_svc[spec.service]) {
+				seen_svc[spec.service] = spec;
+				push(services, spec);
+			} else {
+				if (spec.action == 'restart')
+					seen_svc[spec.service].action = 'restart';
+				if (spec.skip_running_check)
+					seen_svc[spec.service].skip_running_check = true;
+			}
+		}
 		push(cfg.files, {
 			id: s['.name'],
 			enabled: (s.enabled ?? '1') != '0',
@@ -150,9 +192,7 @@ function load_config() {
 			valid_path: is_safe_path(s.path || ''),
 			delete_extra: (s.delete_extra ?? '0') == '1',
 			exclude: excludes,
-			service: trim(s.service || ''),
-			service_action: s.service_action || 'none',
-			skip_running_check: (s.skip_running_check ?? '0') == '1'
+			services
 		});
 	});
 
@@ -188,6 +228,7 @@ export {
 	RECEIVER_LOCK_FILE,
 	RECEIVER_STATE_FILE,
 	SENDER_STATE_FILE,
+	SERVICE_NAME_RE,
 	TMP_BASE_DIR,
 	VERSION,
 	find_peer,
@@ -196,5 +237,6 @@ export {
 	is_safe_receiver_path,
 	load_config,
 	log,
+	parse_service_spec,
 	ssh_opts_for_peer
 };

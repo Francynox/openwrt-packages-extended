@@ -97,11 +97,11 @@ function build_apply_ndjson(apply_entries, manifests, diff_entries) {
 				push(deletes, { entry_id: f.id, rel: drel });
 		}
 
-		if (length(f.service) && f.service_action != 'none') {
+		for (let svc in (f.services || [])) {
 			push(services, {
-				service: f.service,
-				action: f.service_action,
-				skip_running_check: f.skip_running_check
+				service: svc.service,
+				action: svc.action,
+				skip_running_check: !!svc.skip_running_check
 			});
 		}
 	}
@@ -163,7 +163,7 @@ function run_sender_op(mode, opts) {
 				changed_count: changed_count || 0,
 				checked_at: now,
 				synced_at: prev.synced_at || 0,
-				service_result: prev.service_result || null
+				service_results: type(prev.service_results) == 'array' ? prev.service_results : []
 			};
 			state.files[f.id] = sf;
 		};
@@ -255,6 +255,15 @@ function run_sender_op(mode, opts) {
 					for (let sr in svc_results)
 						by_svc[sr.service] = sr;
 
+					let collect_svc_results = (f) => {
+						let out = [];
+						for (let svc in (f.services || [])) {
+							if (by_svc[svc.service])
+								push(out, by_svc[svc.service]);
+						}
+						return out;
+					};
+
 					if (aresp.ok) {
 						synced_count = length(apply_entries);
 						for (let f in apply_entries) {
@@ -263,8 +272,7 @@ function run_sender_op(mode, opts) {
 							fp.error = null;
 							fp.changed_count = 0;
 							fp.synced_at = now;
-							if (f.service_action != 'none' && length(f.service) && by_svc[f.service])
-								fp.service_result = by_svc[f.service];
+							fp.service_results = collect_svc_results(f);
 						}
 						log('info', `synced ${synced_count} item(s) to ${p.name} (${p.address})`);
 					} else {
@@ -276,8 +284,7 @@ function run_sender_op(mode, opts) {
 							let fp = state.files[f.id].peers[p.id];
 							fp.status = 'error';
 							fp.error = peer_err;
-							if (f.service_action != 'none' && length(f.service) && by_svc[f.service])
-								fp.service_result = by_svc[f.service];
+							fp.service_results = collect_svc_results(f);
 						}
 					}
 				}

@@ -8,14 +8,12 @@ import {
 } from 'ha_filesync.util';
 import {
 	INITD_DIR, MAX_STAGING_BYTES, PROTOCOL_VERSION, RECEIVER_LOCK_FILE,
-	RECEIVER_STATE_FILE, TMP_BASE_DIR, VERSION,
+	RECEIVER_STATE_FILE, SERVICE_NAME_RE, TMP_BASE_DIR, VERSION,
 	is_safe_receiver_path, load_config, log
 } from 'ha_filesync.config';
 import {
 	diff_entry, is_valid_rel_path, join_target_path, validate_staged_file
 } from 'ha_filesync.manifest';
-
-const SERVICE_NAME_RE = /^[a-zA-Z0-9._-]+$/;
 
 function sync_fs() {
 	if (getenv('HA_FILESYNC_NO_SYNC') != '1')
@@ -24,10 +22,8 @@ function sync_fs() {
 
 function exec_service_reload(svc) {
 	let name = svc.service || '';
-	let action = svc.action || 'none';
-	if (action == 'none' || !length(name))
-		return { service: name, action, ok: true, executed: false, outcome: 'none' };
-	if ((action != 'reload' && action != 'restart') || name == '.' || name == '..' || !match(name, SERVICE_NAME_RE))
+	let action = svc.action || '';
+	if (!length(name) || (action != 'reload' && action != 'restart') || name == '.' || name == '..' || !match(name, SERVICE_NAME_RE))
 		return { service: name, action, ok: false, executed: false, outcome: 'invalid' };
 
 	let rc = `${INITD_DIR}/${name}`;
@@ -48,7 +44,7 @@ function exec_service_reload(svc) {
 function dedup_services(svcs) {
 	let dedup = {}, order = [];
 	for (let s in svcs) {
-		if (!s || !s.service || s.action == 'none') continue;
+		if (!s || !s.service) continue;
 		if (!dedup[s.service]) {
 			dedup[s.service] = { service: s.service, action: s.action, skip_running_check: !!s.skip_running_check };
 			push(order, s.service);

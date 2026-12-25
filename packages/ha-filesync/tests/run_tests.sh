@@ -29,9 +29,9 @@ run_uc -c "${BIN}"
 run_uc -c "${RPCD}"
 echo "PASS: all ucode files compile cleanly"
 
-echo "=== 2. Path security & blacklist checks ==="
+echo "=== 2. Path security, blacklist & service spec checks ==="
 run_uc -e '
-import { is_safe_path, is_safe_key_path } from "ha_filesync.config";
+import { is_safe_path, is_safe_key_path, parse_service_spec } from "ha_filesync.config";
 import { matches_exclude } from "ha_filesync.util";
 
 let bad = [
@@ -73,8 +73,22 @@ if (!matches_exclude("cache/a.dat", ["cache/"], false)) { warn("FAIL: cache/a.da
 if (!matches_exclude("cache", ["cache/"], true)) { warn("FAIL: cache dir\n"); exit(1); }
 if (matches_exclude("cache", ["cache/"], false)) { warn("FAIL: cache file vs cache/\n"); exit(1); }
 if (!matches_exclude("sub/local.conf", ["sub/*.conf"], false)) { warn("FAIL: sub/*.conf\n"); exit(1); }
+
+// Service spec parser checks
+let sp1 = parse_service_spec("dnsmasq:reload");
+if (!sp1 || sp1.service != "dnsmasq" || sp1.action != "reload" || sp1.skip_running_check !== false) { warn("FAIL: dnsmasq:reload\n"); exit(1); }
+let sp2 = parse_service_spec("odhcpd:restart");
+if (!sp2 || sp2.service != "odhcpd" || sp2.action != "restart" || sp2.skip_running_check !== false) { warn("FAIL: odhcpd:restart\n"); exit(1); }
+let sp3 = parse_service_spec("firewall:reload:always");
+if (!sp3 || sp3.service != "firewall" || sp3.action != "reload" || sp3.skip_running_check !== true) { warn("FAIL: firewall:reload:always\n"); exit(1); }
+for (let bad_sp in ["", "dnsmasq", "dnsmasq:none", "dnsmasq:stop", "dnsmasq:reload:1", "dnsmasq:reload:always:extra", "..:reload", "bad/svc:reload", ":reload"]) {
+	if (parse_service_spec(bad_sp) !== null) {
+		warn(`FAIL: expected invalid service spec: ${bad_sp}\n`);
+		exit(1);
+	}
+}
 '
-echo "PASS: path blacklist and glob exclude checks"
+echo "PASS: path blacklist, glob exclude and service spec checks"
 
 # Setup sender and receiver isolated environments
 mkdir -p \
@@ -98,6 +112,20 @@ esac
 EOF
 chmod +x "${TDIR}/receiver_initd/dnsmasq"
 
+cat > "${TDIR}/receiver_initd/odhcpd" <<EOF
+#!/bin/sh
+LOG="${TDIR}/logs/initd.log"
+case "\$1" in
+	running) exit 0 ;;
+	reload|restart)
+		echo "odhcpd:\$1" >> "\$LOG"
+		exit 0
+		;;
+	*) exit 1 ;;
+esac
+EOF
+chmod +x "${TDIR}/receiver_initd/odhcpd"
+
 cat > "${TDIR}/receiver_initd/firewall" <<EOF
 #!/bin/sh
 LOG="${TDIR}/logs/initd.log"
@@ -111,6 +139,20 @@ case "\$1" in
 esac
 EOF
 chmod +x "${TDIR}/receiver_initd/firewall"
+
+cat > "${TDIR}/receiver_initd/stopped_svc" <<EOF
+#!/bin/sh
+LOG="${TDIR}/logs/initd.log"
+case "\$1" in
+	running) exit 1 ;;
+	reload|restart)
+		echo "stopped_svc:\$1" >> "\$LOG"
+		exit 0
+		;;
+	*) exit 1 ;;
+esac
+EOF
+chmod +x "${TDIR}/receiver_initd/stopped_svc"
 
 # Receiver UCI config
 cat > "${TDIR}/receiver_conf/ha-filesync" <<'EOF'
@@ -140,14 +182,13 @@ config peer 'peer1'
 config file 'f_hosts'
 	option enabled '1'
 	option path '${TDIR}/sender_fs/etc/hosts'
-	option service 'dnsmasq'
-	option service_action 'reload'
+	list service 'dnsmasq:reload'
 
 config file 'f_dhcp'
 	option enabled '1'
 	option path '${TDIR}/sender_fs/etc/config/dhcp'
-	option service 'dnsmasq'
-	option service_action 'reload'
+	list service 'dnsmasq:reload'
+	list service 'odhcpd:restart'
 
 config file 'f_dir'
 	option enabled '1'
@@ -155,15 +196,13 @@ config file 'f_dir'
 	option delete_extra '1'
 	list exclude '*.tmp'
 	list exclude 'ignored/'
-	option service 'firewall'
-	option service_action 'reload'
-	option skip_running_check '1'
+	list service 'firewall:reload:always'
+	list service 'stopped_svc:restart'
 
 config file 'f_missing_svc'
 	option enabled '1'
 	option path '${TDIR}/sender_fs/etc/extra.conf'
-	option service 'nonexistent_svc'
-	option service_action 'reload'
+	list service 'nonexistent_svc:reload'
 EOF
 
 touch "${TDIR}/dummy.key"
@@ -292,12 +331,30 @@ cmp -s "${TDIR}/sender_fs/etc/myapp/sub/nested.conf" "${TDIR}/receiver_fs/etc/my
 [ -f "${TDIR}/receiver_fs/etc/myapp/local.tmp" ]
 [ "$(stat -c '%a' "${TDIR}/receiver_fs/etc/config/dhcp")" = "600" ]
 
-# dnsmasq referenced by 2 rules must be reloaded only once; firewall reloaded via skip_running_check
+# dnsmasq referenced by 2 rules must be reloaded only once; odhcpd restarted once;
+# firewall reloaded via :always while stopped_svc on the same entry is skipped (not_running)
 [ "$(grep -cx 'dnsmasq:reload' "${TDIR}/logs/initd.log")" -eq 1 ]
+[ "$(grep -cx 'odhcpd:restart' "${TDIR}/logs/initd.log")" -eq 1 ]
 [ "$(grep -cx 'firewall:reload' "${TDIR}/logs/initd.log")" -eq 1 ]
+[ "$(grep -c '^stopped_svc:' "${TDIR}/logs/initd.log")" -eq 0 ]
+echo "${SYNC_OUT}" | assert_json '
+	length(d.files.f_dhcp.peers.peer1.service_results) == 2 &&
+	d.files.f_dhcp.peers.peer1.service_results[0].service == "dnsmasq" &&
+	d.files.f_dhcp.peers.peer1.service_results[0].action == "reload" &&
+	d.files.f_dhcp.peers.peer1.service_results[0].outcome == "ok" &&
+	d.files.f_dhcp.peers.peer1.service_results[1].service == "odhcpd" &&
+	d.files.f_dhcp.peers.peer1.service_results[1].action == "restart" &&
+	d.files.f_dhcp.peers.peer1.service_results[1].outcome == "ok" &&
+	length(d.files.f_dir.peers.peer1.service_results) == 2 &&
+	d.files.f_dir.peers.peer1.service_results[0].service == "firewall" &&
+	d.files.f_dir.peers.peer1.service_results[0].outcome == "ok" &&
+	d.files.f_dir.peers.peer1.service_results[1].service == "stopped_svc" &&
+	d.files.f_dir.peers.peer1.service_results[1].outcome == "not_running" &&
+	d.files.f_missing_svc.peers.peer1.service_results[0].outcome == "missing"
+'
 # No leftover staging/backup dirs in tmp
 [ -z "$(ls -A "${TDIR}/tmp")" ]
-echo "PASS: initial 2-step sync, excludes, delete_extra, permissions, deduped reloads, tmp cleanup"
+echo "PASS: initial 2-step sync, excludes, delete_extra, permissions, multi-service reloads, tmp cleanup"
 
 echo "=== 6. No-op sync when already in sync (1 SSH call, 0 writes, 0 reloads) ==="
 : > "${SSH_CALL_LOG}"
@@ -341,7 +398,7 @@ SVC_FAIL_RC=$?
 set -e
 rm -f "${TDIR}/logs/fail_dnsmasq"
 [ "${SVC_FAIL_RC}" -ne 0 ]
-echo "${SVC_FAIL_OUT}" | assert_json '!d.ok && d.peers.peer1.error == "service_reload_failed" && d.files.f_hosts.peers.peer1.service_result.outcome == "failed"'
+echo "${SVC_FAIL_OUT}" | assert_json '!d.ok && d.peers.peer1.error == "service_reload_failed" && d.files.f_hosts.peers.peer1.service_results[0].outcome == "failed"'
 cmp -s "${TDIR}/sender_fs/etc/hosts" "${TDIR}/receiver_fs/etc/hosts"
 [ -z "$(ls -A "${TDIR}/tmp")" ]
 echo "PASS: failed service reload reported cleanly and staging cleaned up"
