@@ -371,7 +371,6 @@ return view.extend({
 		o.optional = true;
 
 		o = sg.option(form.Value, 'description', _('Description'));
-		o.modalonly = false;
 		o.rmempty = true;
 		o.placeholder = _('Optional description');
 
