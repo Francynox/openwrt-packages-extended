@@ -13,7 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PKG_DIR = REPO_ROOT / "packages" / "firewall4-extended"
 MAKEFILE = PKG_DIR / "Makefile"
 GITHUB_REPO = "Francynox/firewall4-extended"
-SDK_IMAGE = os.environ.get("SDK_IMAGE", "openwrt/sdk:x86_64-25.12.6")
+SDK_IMAGE = os.environ.get("SDK_IMAGE", "openwrt/sdk:x86_64-25.12.7")
 API_BASE = "https://api.github.com"
 
 
