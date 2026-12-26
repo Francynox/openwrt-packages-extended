@@ -53,6 +53,50 @@ return view.extend({
 
 		o = s.option(form.Flag, 'drop_invalid', _('Drop invalid packets'));
 
+		o = s.option(form.MultiValue, 'log_invalid', _('Log invalid packets'),
+			_('Log packets dropped due to invalid conntrack state on the selected chains to syslog.'));
+		o.depends('drop_invalid', '1');
+		o.value('input', _('Input', 'firewall input'));
+		o.value('forward', _('Forward', 'firewall forward'));
+		o.value('output', _('Output', 'firewall output'));
+		o.placeholder = _('Disabled');
+		o.cfgvalue = function(section_id) {
+			const val = uci.get('firewall', section_id, 'log_invalid');
+			if (val === '1')
+				return ['input', 'forward', 'output'];
+			return (val && val !== '0') ? L.toArray(val) : [];
+		};
+		o.write = function(section_id, value) {
+			const list = L.toArray(value);
+			uci.set('firewall', section_id, 'log_invalid', list.length === 3 ? '1' : list);
+		};
+
+		o = s.option(fwxui.CBIZoneGroupSelect, 'log_invalid_zone', _('Log invalid zones'),
+			_('Restrict invalid packet logging to the selected zones or Zone Groups. Leave empty for all zones.'));
+		o.depends({ drop_invalid: '1', log_invalid: 'input', '!contains': true });
+		o.depends({ drop_invalid: '1', log_invalid: 'forward', '!contains': true });
+		o.depends({ drop_invalid: '1', log_invalid: 'output', '!contains': true });
+		o.multiple = true;
+		o.allowgroups = true;
+		o.allowany = false;
+		o.optional = true;
+		o.placeholder = _('All zones');
+
+		o = s.option(form.Value, 'log_invalid_limit', _('Limit invalid log messages'),
+			_('Rate limit for invalid packet log messages per direction (e.g. <em>10/minute</em>). Set to <em>0</em> to disable rate limiting.'));
+		o.depends({ drop_invalid: '1', log_invalid: 'input', '!contains': true });
+		o.depends({ drop_invalid: '1', log_invalid: 'forward', '!contains': true });
+		o.depends({ drop_invalid: '1', log_invalid: 'output', '!contains': true });
+		o.placeholder = '10/minute';
+		o.validate = function(section_id, value) {
+			if (value == null || value === '')
+				return true;
+			const m = String(value).match(/^([0-9]+)(?:\/([a-z]+))?$/);
+			if (!m || (m[2] && !['second', 'minute', 'hour', 'day'].some(u => u.startsWith(m[2]))))
+				return _('Invalid limit value');
+			return true;
+		};
+
 		const defPolicies = [
 			s.option(form.ListValue, 'input', _('Input', 'firewall input')),
 			s.option(form.ListValue, 'output', _('Output', 'firewall output')),

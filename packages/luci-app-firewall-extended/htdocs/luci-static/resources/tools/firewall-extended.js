@@ -560,6 +560,9 @@ function renameZoneOrGroup(oldName, newName) {
 		replaceInList(n['.name'], 'src', false);
 		replaceInList(n['.name'], 'dest', false);
 	}
+
+	for (let d of uci.sections('firewall', 'defaults'))
+		replaceInList(d['.name'], 'log_invalid_zone', false);
 }
 
 function findReferences(name) {
@@ -583,6 +586,12 @@ function findReferences(name) {
 		}
 		entry.fields.push({ label: fieldLabel, opt: opt });
 	};
+
+	for (let d of uci.sections('firewall', 'defaults')) {
+		const list = toZoneList(d.log_invalid_zone);
+		if (list.indexOf(name) !== -1)
+			addRef(prune, d, _('Log invalid zones'), 'log_invalid_zone');
+	}
 
 	for (let g of uci.sections('firewall', 'zone_group')) {
 		const members = toZoneList(g.zone);

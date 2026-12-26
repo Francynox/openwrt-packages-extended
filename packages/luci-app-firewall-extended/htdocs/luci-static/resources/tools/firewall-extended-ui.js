@@ -1000,6 +1000,7 @@ function confirmSafeDelete(name, kindLabel, onConfirm) {
 		return Promise.resolve(onConfirm());
 
 	const typeNames = {
+		defaults: _('General Settings'),
 		zone_group: _('Zone Group'),
 		forwarding: _('Forwarding'),
 		rule: _('Traffic Rule'),
