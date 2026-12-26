@@ -235,13 +235,12 @@ return view.extend({
 			return uci.get('firewall', section_id, 'network');
 		};
 		o.write = function(section_id, formvalue) {
-			const name = uci.get('firewall', section_id, 'name');
 			const oldNetworks = fwx.toZoneList(this.cfgvalue(section_id)).slice().sort();
 			const newNetworks = fwx.toZoneList(formvalue).slice().sort();
 			if (oldNetworks.join(' ') === newNetworks.join(' '))
 				return;
 
-			const tasks = [fwmodel.getZone(name)];
+			const tasks = [fwmodel.getZone(section_id)];
 			for (let netname of newNetworks) {
 				tasks.push(network.getNetwork(netname).then(net => {
 					return net || network.addNetwork(netname, { proto: 'none' });

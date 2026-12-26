@@ -7,9 +7,9 @@
       "exclude_paths": [
         "applications/luci-app-firewall/po"
       ],
-      "commit": "95c01655aabb83342093ea179bab4e6a94a71f5d",
-      "date": "2026-12-11",
-      "notes": "Synced through luci-app-firewall: limit MAC ranges to firewall4 (with OpenWrt 25.12 fallbacks for macrange, Hosts.getIPHints, and network.fetchNetworkDevices)."
+      "commit": "a9da762336971a575a5f9a990a5358225ec7f7c7",
+      "date": "2026-12-22",
+      "notes": "Synced through luci-app-firewall: escape host names in firewall rule tooltips (applied section-ID zone lookup and SNAT target rmempty=false; duplicate zone validation already covered by fwx.isZoneNameTaken; tooltip escaping N/A since capsules use DOM attributes via E(); retains OpenWrt 25.12 fallbacks)."
     },
     "luci-app-firewall-hybrid": {
       "repo": "openwrt/luci",
@@ -18,9 +18,9 @@
       "exclude_paths": [
         "applications/luci-app-firewall/po"
       ],
-      "commit": "95c01655aabb83342093ea179bab4e6a94a71f5d",
-      "date": "2026-12-11",
-      "notes": "Synced through luci-app-firewall: limit MAC ranges to firewall4 (with OpenWrt 25.12 fallbacks for fwtool hosts format, macrange, and network.fetchNetworkDevices)."
+      "commit": "a9da762336971a575a5f9a990a5358225ec7f7c7",
+      "date": "2026-12-22",
+      "notes": "Synced through luci-app-firewall: escape host names in firewall rule tooltips (applied SNAT target rmempty=false; zones.js commits N/A; tooltip escaping N/A since capsules use DOM attributes via E(); retains OpenWrt 25.12 fallbacks)."
     }
   }
 }
