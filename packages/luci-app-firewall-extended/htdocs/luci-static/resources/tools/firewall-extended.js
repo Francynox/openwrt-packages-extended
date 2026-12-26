@@ -431,7 +431,10 @@ function evaluateRedirectReflection(sid, zoneMap, groupMap, localAddrs) {
 	let activePairs = 0;
 	let sameZonePairs = 0;
 	let crossZonePairs = 0;
-	let blockedByNegSrcDip = 0;
+	let blockedCrossByNegSrcDip = 0;
+	let blockedSameExtByNegSrcDip = 0;
+	const activeZones = [];
+	const hairpinZones = [];
 
 	for (let sName of srcNames) {
 		const sz = zMap[sName];
@@ -450,18 +453,28 @@ function evaluateRedirectReflection(sid, zoneMap, groupMap, localAddrs) {
 		for (let rName of rzones) {
 			const isSame = (rName === sName);
 			if (negSrcDip && (!isSame || reflSrc === 'external')) {
-				blockedByNegSrcDip++;
+				if (isSame)
+					blockedSameExtByNegSrcDip++;
+				else
+					blockedCrossByNegSrcDip++;
 				continue;
 			}
 			activePairs++;
-			if (isSame)
+			if (activeZones.indexOf(rName) === -1)
+				activeZones.push(rName);
+			if (isSame) {
 				sameZonePairs++;
-			else
+				if (hairpinZones.indexOf(rName) === -1)
+					hairpinZones.push(rName);
+			}
+			else {
 				crossZonePairs++;
+			}
 		}
 	}
 
-	const multiExternalWarn = (reflSrc === 'external' && reflectingSrcCount > 1);
+	const blockedByNegSrcDip = blockedCrossByNegSrcDip + blockedSameExtByNegSrcDip;
+	const multiExternalWarn = (!negSrcDip && reflSrc === 'external' && reflectingSrcCount > 1);
 
 	if (reflectingSrcCount === 0) {
 		return {
@@ -474,9 +487,13 @@ function evaluateRedirectReflection(sid, zoneMap, groupMap, localAddrs) {
 	}
 
 	if (activePairs === 0 && blockedByNegSrcDip > 0) {
+		let reason = 'neg_src_dip_cross';
+		if (blockedSameExtByNegSrcDip > 0)
+			reason = blockedCrossByNegSrcDip > 0 ? 'neg_src_dip_mixed_external' : 'neg_src_dip_same_external';
+
 		return {
 			state: 'off',
-			reason: 'neg_src_dip',
+			reason: reason,
 			rzones: rzones,
 			reflSrc: reflSrc,
 			explicit: explicitRefl
@@ -499,6 +516,8 @@ function evaluateRedirectReflection(sid, zoneMap, groupMap, localAddrs) {
 		hasHairpin: sameZonePairs > 0,
 		hasCrossZone: crossZonePairs > 0,
 		rzones: rzones,
+		activeZones: activeZones,
+		hairpinZones: hairpinZones,
 		reflSrc: reflSrc,
 		explicit: explicitRefl,
 		blockedByNegSrcDip: blockedByNegSrcDip > 0,

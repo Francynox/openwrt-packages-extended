@@ -67,7 +67,9 @@ function renderReflectionCapsule(sid, zoneMap, groupMap, localAddrs) {
 		const reasons = {
 			disabled: _('NAT Reflection explicitly disabled on this redirect'),
 			zone_unmasq: _('Source zone does not masquerade and reflection is unset'),
-			neg_src_dip: _('Skipped cross-zone / external reflection due to negated External IP (src_dip)'),
+			neg_src_dip_cross: _("Cannot reflect cross-zone redirect with negated src_dip"),
+			neg_src_dip_same_external: _("Cannot reflect same-zone redirect with negated src_dip and reflection_src 'external'"),
+			neg_src_dip_mixed_external: _("Cannot reflect cross-zone redirect with negated src_dip or same-zone hairpin with reflection_src 'external'"),
 			no_zones: _('Reflection zones could not be resolved'),
 			no_pairs: _('No matching reflection zone pairs')
 		};
@@ -77,12 +79,20 @@ function renderReflectionCapsule(sid, zoneMap, groupMap, localAddrs) {
 	}
 
 	const srcLabel = res.reflSrc === 'external' ? _('External') : _('Internal');
-	const zonesList = res.rzones.join(', ');
+	const zonesList = (res.activeZones && res.activeZones.length ? res.activeZones : res.rzones).join(', ');
 	const warnSuffix = res.multiExternalWarn
 		? ' — ' + _('Warning: "external" with multiple ingress zones maps SNAT to the first zone only; consider "internal"')
 		: '';
 
 	if (res.state === 'partial') {
+		if (res.blockedByNegSrcDip && res.hairpinOnly) {
+			const hairpinList = (res.hairpinZones && res.hairpinZones.length ? res.hairpinZones : res.rzones).join(', ');
+			return fwxui.renderCapsule(_('NAT Reflection'), _('Partial (Hairpin)'), {
+				variant: 'warn',
+				hint: _('Skipping cross-zone reflection with negated src_dip (keeping same-zone hairpin for %s)').format(hairpinList)
+			});
+		}
+
 		return fwxui.renderCapsule(_('NAT Reflection'), _('Partial'), {
 			variant: 'warn',
 			hint: _('Active on some source zones only (zones: %s, source: %s)').format(zonesList, srcLabel) + warnSuffix
