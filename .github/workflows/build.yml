@@ -15,6 +15,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-build-${{ github.ref }}-${{ matrix.arch }}
+      cancel-in-progress: true
     strategy:
       matrix:
         arch: [x86_64-25.12.7]
