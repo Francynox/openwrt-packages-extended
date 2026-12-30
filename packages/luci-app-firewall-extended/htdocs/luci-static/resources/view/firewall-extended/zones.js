@@ -53,29 +53,22 @@ return view.extend({
 
 		o = s.option(form.Flag, 'drop_invalid', _('Drop invalid packets'));
 
-		o = s.option(form.MultiValue, 'log_invalid', _('Log invalid packets'),
-			_('Log packets dropped due to invalid conntrack state on the selected chains to syslog.'));
+		o = s.option(form.Flag, 'log_invalid', _('Log invalid packets'),
+			_('Log packets dropped due to invalid conntrack state to syslog.'));
 		o.depends('drop_invalid', '1');
+
+		o = s.option(form.MultiValue, 'log_invalid_chain', _('Log invalid chains'),
+			_('Restrict invalid packet logging to the selected chains. Leave empty for all chains.'));
+		o.depends({ drop_invalid: '1', log_invalid: '1' });
 		o.value('input', _('Input', 'firewall input'));
 		o.value('forward', _('Forward', 'firewall forward'));
 		o.value('output', _('Output', 'firewall output'));
-		o.placeholder = _('Disabled');
-		o.cfgvalue = function(section_id) {
-			const val = uci.get('firewall', section_id, 'log_invalid');
-			if (val === '1')
-				return ['input', 'forward', 'output'];
-			return (val && val !== '0') ? L.toArray(val) : [];
-		};
-		o.write = function(section_id, value) {
-			const list = L.toArray(value);
-			uci.set('firewall', section_id, 'log_invalid', list.length === 3 ? '1' : list);
-		};
+		o.optional = true;
+		o.placeholder = _('All chains');
 
 		o = s.option(fwxui.CBIZoneGroupSelect, 'log_invalid_zone', _('Log invalid zones'),
 			_('Restrict invalid packet logging to the selected zones or Zone Groups. Leave empty for all zones.'));
-		o.depends({ drop_invalid: '1', log_invalid: 'input', '!contains': true });
-		o.depends({ drop_invalid: '1', log_invalid: 'forward', '!contains': true });
-		o.depends({ drop_invalid: '1', log_invalid: 'output', '!contains': true });
+		o.depends({ drop_invalid: '1', log_invalid: '1' });
 		o.multiple = true;
 		o.allowgroups = true;
 		o.allowany = false;
@@ -84,9 +77,7 @@ return view.extend({
 
 		o = s.option(form.Value, 'log_invalid_limit', _('Limit invalid log messages'),
 			_('Rate limit for invalid packet log messages per direction (e.g. <em>10/minute</em>). Set to <em>0</em> to disable rate limiting.'));
-		o.depends({ drop_invalid: '1', log_invalid: 'input', '!contains': true });
-		o.depends({ drop_invalid: '1', log_invalid: 'forward', '!contains': true });
-		o.depends({ drop_invalid: '1', log_invalid: 'output', '!contains': true });
+		o.depends({ drop_invalid: '1', log_invalid: '1' });
 		o.placeholder = '10/minute';
 		o.validate = function(section_id, value) {
 			if (value == null || value === '')
